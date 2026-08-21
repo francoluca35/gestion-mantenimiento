@@ -35,6 +35,7 @@ export class ProcedimientosController {
 		@Query('periodicidadTipo') periodicidadTipo?: string,
 		@Query('tipoEquipoId') tipoEquipoId?: string,
 		@Query('q') q?: string,
+		@Query('qCampo') qCampo?: string,
 	) {
 		return this.procedimientosService.findAll(user, {
 			sucursalId,
@@ -43,6 +44,7 @@ export class ProcedimientosController {
 			periodicidadTipo,
 			tipoEquipoId,
 			q,
+			qCampo,
 		});
 	}
 
@@ -59,6 +61,16 @@ export class ProcedimientosController {
 		@CurrentUser() user: AuthUser,
 	) {
 		return this.procedimientosService.listarVersiones(id, user);
+	}
+
+	@Post(':id/versiones/:versionId/restaurar')
+	@RequiereDerecho('archivos.procedimientos.modificar')
+	restaurarVersion(
+		@Param('id', ParseUUIDPipe) id: string,
+		@Param('versionId', ParseUUIDPipe) versionId: string,
+		@CurrentUser() user: AuthUser,
+	) {
+		return this.procedimientosService.restaurarVersion(id, versionId, user);
 	}
 
 	@Post()

@@ -12,6 +12,7 @@ import '../../auth/application/auth_controller.dart';
 import '../../auth/domain/auth_user.dart';
 import 'procedimientos_export.dart';
 import 'procedimientos_list_toolbar.dart';
+import 'procedimiento_versiones_dialog.dart';
 import 'ot_pdf.dart';
 
 class ProcedimientosPage extends ConsumerStatefulWidget {
@@ -34,7 +35,8 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 	bool _listCollapsed = false;
 	bool _showFiltrosAvanzados = false;
 	String? _error;
-	String _search = '';
+	/// `descripcion` | `codigo` — criterio de la lupa (SGwing).
+	String _buscarPor = 'descripcion';
 	String? _filtroTipo;
 	String? _filtroSectorId;
 	String? _filtroPeriodicidad;
@@ -42,6 +44,13 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 	List<Map<String, dynamic>> _sectores = [];
 	List<Map<String, dynamic>> _tiposEquipo = [];
 	final Set<String> _checkedIds = {};
+	final _searchCtrl = TextEditingController();
+
+	@override
+	void dispose() {
+		_searchCtrl.dispose();
+		super.dispose();
+	}
 
 	AuthUser? get _user => ref.read(authControllerProvider).session?.usuario;
 
@@ -83,8 +92,11 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 		if (_filtroTipoEquipoId != null) {
 			params.add('tipoEquipoId=$_filtroTipoEquipoId');
 		}
-		if (_search.trim().isNotEmpty) {
-			params.add('q=${Uri.encodeComponent(_search.trim())}');
+		final q = _searchCtrl.text.trim();
+		// Campo vacío + lupa → todos (sin `q`).
+		if (q.isNotEmpty) {
+			params.add('q=${Uri.encodeComponent(q)}');
+			params.add('qCampo=$_buscarPor');
 		}
 		return '?${params.join('&')}';
 	}
@@ -146,10 +158,6 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 
 	List<Map<String, dynamic>> get _filtrados => _procedimientos;
 
-	bool get _allVisibleSelected =>
-			_filtrados.isNotEmpty &&
-			_filtrados.every((p) => _checkedIds.contains(p['id'] as String));
-
 	List<Map<String, dynamic>> get _selectedProcs => _filtrados
 			.where((p) => _checkedIds.contains(p['id'] as String))
 			.toList();
@@ -160,20 +168,6 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 				_checkedIds.remove(id);
 			} else {
 				_checkedIds.add(id);
-			}
-		});
-	}
-
-	void _toggleSelectAllVisible() {
-		setState(() {
-			if (_allVisibleSelected) {
-				for (final p in _filtrados) {
-					_checkedIds.remove(p['id'] as String);
-				}
-			} else {
-				for (final p in _filtrados) {
-					_checkedIds.add(p['id'] as String);
-				}
 			}
 		});
 	}
@@ -194,7 +188,7 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 			_filtroSectorId != null ||
 			_filtroPeriodicidad != null ||
 			_filtroTipoEquipoId != null ||
-			_search.trim().isNotEmpty;
+			_searchCtrl.text.trim().isNotEmpty;
 
 	Future<void> _aplicarFiltros() => _bootstrap();
 
@@ -204,19 +198,37 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 			_filtroSectorId = null;
 			_filtroPeriodicidad = null;
 			_filtroTipoEquipoId = null;
-			_search = '';
+			_searchCtrl.clear();
+			_buscarPor = 'descripcion';
 		});
 		_bootstrap();
 	}
 
+	Map<String, dynamic>? get _procActivo {
+		if (_selected != null) return _selected;
+		if (_checkedIds.length == 1) {
+			final id = _checkedIds.first;
+			for (final p in _filtrados) {
+				if (p['id'] == id) return p;
+			}
+		}
+		return null;
+	}
+
+	bool get _tieneSeleccion => _procActivo != null && !_creating;
+
+	bool get _seleccionEsPreventivo => _procActivo?['tipo'] == 'preventivo';
+
 	void _modificarSeleccionado() {
-		final items = _selectedProcs;
-		if (items.length != 1) return;
-		_seleccionar(items.first);
+		final proc = _procActivo;
+		if (proc == null) return;
+		_seleccionar(proc);
 	}
 
 	Future<void> _eliminarSeleccionados() async {
-		final items = _selectedProcs;
+		final items = _checkedIds.isNotEmpty
+				? _selectedProcs
+				: (_procActivo != null ? [_procActivo!] : <Map<String, dynamic>>[]);
 		if (items.isEmpty) return;
 
 		final confirmado = await showDialog<bool>(
@@ -277,16 +289,138 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 	}
 
 	Future<void> _asociarSeleccionado() async {
-		final items = _selectedProcs;
-		if (items.length != 1) return;
-		await _seleccionar(items.first);
+		final proc = _procActivo;
+		if (proc == null || proc['tipo'] != 'preventivo') return;
+		await _seleccionar(proc);
 		if (!mounted || _selected == null) return;
-		// El formulario ya expone la tarjeta de asociaciones.
-		ScaffoldMessenger.of(context).showSnackBar(
-			const SnackBar(
-				content: Text('Usá «Asociar equipo o sector» en el panel de asociaciones'),
+
+		final detalle = _selected!;
+		final equipos =
+				(detalle['equipos'] as List? ?? const []).cast<Map<String, dynamic>>();
+		final alcances =
+				(detalle['alcances'] as List? ?? const []).cast<Map<String, dynamic>>();
+		final asociadosIds = equipos
+				.map((a) => (a['equipo'] as Map<String, dynamic>?)?['id'] as String?)
+				.whereType<String>()
+				.toSet();
+		final asociadosUbicacionIds = alcances
+				.where((a) => a['tipo'] == 'ubicacion' && a['ubicacionId'] != null)
+				.map((a) => a['ubicacionId'] as String)
+				.toSet();
+		final plantaAsociada = alcances.any(
+			(a) =>
+					a['tipo'] == 'planta' &&
+					(a['estado'] as String? ?? 'activo') == 'activo',
+		);
+
+		final result = await showPlantaEquipoPickerDialog(
+			context: context,
+			ref: ref,
+			excludedEquipoIds: asociadosIds,
+			asociadosUbicacionIds: asociadosUbicacionIds,
+			plantaYaAsociada: plantaAsociada,
+			showEmitirPrimeraOt: true,
+			allowScopeSelection: true,
+		);
+		if (result == null || !mounted) return;
+
+		try {
+			final api = ref.read(apiClientProvider);
+			final id = detalle['id'] as String;
+			switch (result.tipo) {
+				case PlantaPickerTargetTipo.equipo:
+					final equipoId = result.equipoId;
+					if (equipoId == null) return;
+					final payload = <String, dynamic>{'equipoId': equipoId};
+					if (result.emitirPrimeraOt) {
+						payload['emitirPrimeraOt'] = true;
+						if (result.fechaProgramacion != null) {
+							payload['fechaProgramacion'] = result.fechaProgramacion;
+						}
+						if (result.tecnicoAsignadoId != null) {
+							payload['tecnicoAsignadoId'] = result.tecnicoAsignadoId;
+						}
+					}
+					final response =
+							await api.postJson('procedimientos/$id/asociar-equipo', payload);
+					final otEmitida = response['otEmitida'] as Map<String, dynamic>?;
+					if (result.imprimirOt && otEmitida?['id'] != null) {
+						await abrirPdfOt(ref, otEmitida!['id'] as String);
+					}
+				case PlantaPickerTargetTipo.ubicacion:
+					await api.postJson('procedimientos/$id/asociar-alcance', {
+						'tipo': 'ubicacion',
+						'targetId': result.ubicacionId,
+					});
+				case PlantaPickerTargetTipo.planta:
+					await api.postJson('procedimientos/$id/asociar-alcance', {
+						'tipo': 'planta',
+						'targetId': result.sucursalId,
+					});
+			}
+			await _seleccionar({'id': id});
+			if (!mounted) return;
+			ScaffoldMessenger.of(context).showSnackBar(
+				const SnackBar(content: Text('Asociación guardada')),
+			);
+		} catch (error) {
+			if (!mounted) return;
+			ScaffoldMessenger.of(context).showSnackBar(
+				SnackBar(content: Text(error.toString())),
+			);
+		}
+	}
+
+	Future<void> _versionesSeleccionado() async {
+		final proc = _procActivo;
+		if (proc == null) return;
+		final restored = await showProcedimientoVersionesDialog(
+			context: context,
+			ref: ref,
+			procedimientoId: proc['id'] as String,
+			codigo: '${proc['codigo'] ?? ''}',
+			nombre: proc['nombre'] as String?,
+			canRestaurar: _canModificar,
+		);
+		if (!restored || !mounted) return;
+		await _bootstrap();
+		if (!mounted) return;
+		await _seleccionar({'id': proc['id']});
+	}
+
+	Future<void> _incluidoEnSeleccionado() async {
+		final proc = _procActivo;
+		if (proc == null || proc['tipo'] != 'preventivo') return;
+		await showDialog<void>(
+			context: context,
+			builder: (ctx) => AlertDialog(
+				title: const Text('Incluido en'),
+				content: Text(
+					'El procedimiento #${proc['codigo']} podrá incluirse en otros '
+					'procedimientos de mayor periodicidad (paridad SGMWin).\n\n'
+					'La herencia entre procedimientos se completa en la siguiente fase '
+					'(catálogos / incluir procedimiento).',
+				),
+				actions: [
+					TextButton(
+						onPressed: () => Navigator.pop(ctx),
+						child: const Text('Entendido'),
+					),
+				],
 			),
 		);
+	}
+
+	void _listar() {
+		if (_checkedIds.isNotEmpty) {
+			_exportSelected();
+			return;
+		}
+		if (_procActivo != null) {
+			ProcedimientosExport.download([_procActivo!], suffix: 'seleccion');
+			return;
+		}
+		_exportFiltrados();
 	}
 
 	void _nuevo() {
@@ -521,13 +655,6 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 										color: _hayFiltrosActivos ? _accent : null,
 									),
 								),
-								if (_canAgregar)
-									FilledButton.icon(
-										style: FilledButton.styleFrom(backgroundColor: _accent),
-										onPressed: _nuevo,
-										icon: const Icon(Icons.add_rounded, size: 18),
-										label: const Text('Nuevo'),
-									),
 							],
 						),
 					),
@@ -554,11 +681,50 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 						padding: const EdgeInsets.symmetric(horizontal: 16),
 						child: Row(
 							children: [
+								SizedBox(
+									width: 128,
+									child: DropdownButtonFormField<String>(
+										value: _buscarPor,
+										isDense: true,
+										decoration: InputDecoration(
+											labelText: 'Buscar por',
+											isDense: true,
+											filled: true,
+											fillColor: scheme.surfaceContainerHighest
+													.withValues(alpha: 0.5),
+											border: OutlineInputBorder(
+												borderRadius: BorderRadius.circular(12),
+												borderSide: BorderSide.none,
+											),
+											contentPadding: const EdgeInsets.symmetric(
+												horizontal: 10,
+												vertical: 8,
+											),
+										),
+										items: const [
+											DropdownMenuItem(
+												value: 'descripcion',
+												child: Text('Descripción', style: TextStyle(fontSize: 13)),
+											),
+											DropdownMenuItem(
+												value: 'codigo',
+												child: Text('Código', style: TextStyle(fontSize: 13)),
+											),
+										],
+										onChanged: (value) {
+											if (value == null) return;
+											setState(() => _buscarPor = value);
+										},
+									),
+								),
+								const SizedBox(width: 8),
 								Expanded(
 									child: TextField(
+										controller: _searchCtrl,
 										decoration: InputDecoration(
-											hintText: 'Buscar por código, nombre o descripción…',
-											prefixIcon: const Icon(Icons.search_rounded, size: 20),
+											hintText: _buscarPor == 'codigo'
+													? 'Código… (vacío = todos)'
+													: 'Descripción… (vacío = todos)',
 											isDense: true,
 											filled: true,
 											fillColor: scheme.surfaceContainerHighest
@@ -568,13 +734,13 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 												borderSide: BorderSide.none,
 											),
 										),
-										onChanged: (value) => _search = value,
 										onSubmitted: (_) => _aplicarFiltros(),
 									),
 								),
-								const SizedBox(width: 8),
-								IconButton(
-									tooltip: 'Buscar',
+								const SizedBox(width: 4),
+								IconButton.filled(
+									tooltip: 'Buscar (vacío = todos)',
+									style: IconButton.styleFrom(backgroundColor: _accent),
 									onPressed: _aplicarFiltros,
 									icon: const Icon(Icons.search_rounded),
 								),
@@ -602,20 +768,23 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 								onLimpiar: _limpiarFiltros,
 							),
 						),
+					const SizedBox(height: 8),
 					ProcedimientosListToolbar(
-						selectedCount: _checkedIds.length,
-						totalCount: _filtrados.length,
-						allSelected: _allVisibleSelected,
-						onToggleSelectAll: _toggleSelectAllVisible,
-						onClearSelection: () => setState(_checkedIds.clear),
-						onExportar: _exportSelected,
-						onExportarFiltrados: _exportFiltrados,
+						hasSelection: _tieneSeleccion,
+						isPreventivo: _seleccionEsPreventivo,
+						onAgregar: _nuevo,
 						onModificar: _modificarSeleccionado,
-						onEliminar: _eliminarSeleccionados,
+						onBorrar: _eliminarSeleccionados,
+						onListar: _listar,
+						onVersiones: _versionesSeleccionado,
 						onAsociar: _asociarSeleccionado,
+						onIncluidoEn: _incluidoEnSeleccionado,
+						canAgregar: _canAgregar,
 						canModificar: _canModificar,
-						canEliminar: _canBorrar,
+						canBorrar: _canBorrar,
+						canListar: _canListar,
 						canAsociar: _canAsociar,
+						enabled: !_loading && !_saving,
 					),
 					const SizedBox(height: 10),
 					Expanded(
@@ -1158,6 +1327,14 @@ class _ProcedimientoFormState extends ConsumerState<_ProcedimientoForm> {
 											),
 										),
 									],
+								),
+							),
+							IconButton(
+								tooltip: 'Cerrar',
+								onPressed: widget.saving ? null : widget.onCancel,
+								icon: const Icon(Icons.close_rounded, color: Colors.white),
+								style: IconButton.styleFrom(
+									backgroundColor: Colors.white.withValues(alpha: 0.15),
 								),
 							),
 						],

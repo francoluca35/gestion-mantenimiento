@@ -37,10 +37,37 @@ export class ProcedimientosService {
 			periodicidadTipo?: string;
 			tipoEquipoId?: string;
 			q?: string;
+			qCampo?: string;
 		} = {},
 	) {
 		const sucursalId = resolveSucursalId(currentUser, filters.sucursalId);
 		const query = filters.q?.trim();
+		const qCampo = (filters.qCampo ?? 'descripcion').toLowerCase();
+
+		let textoFiltro: Prisma.ProcedimientoWhereInput | undefined;
+		if (query) {
+			const codigoExacto = Number.parseInt(query, 10);
+			const esCodigoNumerico = Number.isFinite(codigoExacto) && `${codigoExacto}` === query;
+			if (qCampo === 'codigo') {
+				textoFiltro = esCodigoNumerico
+					? { codigo: codigoExacto }
+					: {
+							OR: [
+								{ nombre: { contains: query, mode: 'insensitive' as const } },
+								{ descripcion: { contains: query, mode: 'insensitive' as const } },
+							],
+						};
+			} else {
+				// descripcion (default SGwing): nombre + descripción; si es número puro también código
+				textoFiltro = {
+					OR: [
+						{ nombre: { contains: query, mode: 'insensitive' as const } },
+						{ descripcion: { contains: query, mode: 'insensitive' as const } },
+						...(esCodigoNumerico ? [{ codigo: codigoExacto }] : []),
+					],
+				};
+			}
+		}
 
 		const where: Prisma.ProcedimientoWhereInput = {
 			sucursalId,
@@ -59,17 +86,7 @@ export class ProcedimientosService {
 						},
 					}
 				: {}),
-			...(query
-				? {
-						OR: [
-							{ nombre: { contains: query, mode: 'insensitive' as const } },
-							{ descripcion: { contains: query, mode: 'insensitive' as const } },
-							...(Number.isFinite(Number.parseInt(query, 10))
-								? [{ codigo: Number.parseInt(query, 10) }]
-								: []),
-						],
-					}
-				: {}),
+			...(textoFiltro ?? {}),
 		};
 
 		return this.prisma.procedimiento.findMany({
@@ -261,57 +278,66 @@ export class ProcedimientosService {
 			dto.periodicidadTipo !== undefined ||
 			dto.periodicidadValor !== undefined;
 
-		if (debeVersionar) {
-			await this.prisma.procedimientoVersion.create({
+		if (!debeVersionar) {
+			return this.prisma.procedimiento.update({
+				where: { id: existing.id },
 				data: {
-					procedimientoId: existing.id,
-					version: existing.versionActual,
-					createdById: currentUser.id,
-					snapshot: {
-						nombre: existing.nombre,
-						tipo: existing.tipo,
-						descripcion: existing.descripcion,
-						planillaLecturas: existing.planillaLecturas,
-						observaciones: existing.observaciones,
-						periodicidadTipo: existing.periodicidadTipo,
-						periodicidadValor: existing.periodicidadValor,
-						criterioProgramacion: existing.criterioProgramacion,
-						tolerancia: existing.tolerancia,
-						duracionEstimada: existing.duracionEstimada,
-						versionActual: existing.versionActual,
-					},
+					...(dto.sectorResponsableId !== undefined
+						? { sectorResponsableId: dto.sectorResponsableId }
+						: {}),
+					nombre: dto.nombre,
+					tipo: dto.tipo,
+					descripcion: dto.descripcion,
+					planillaLecturas: dto.planillaLecturas as Prisma.InputJsonValue | undefined,
+					observaciones: dto.observaciones,
+					...periodicidad,
+					tolerancia: dto.tolerancia,
+					duracionEstimada: dto.duracionEstimada,
+					hsHombre: dto.hsHombre,
+					cantOperarios: dto.cantOperarios,
+					indisponibilidadEstimada: dto.indisponibilidadEstimada,
+					costoEstimado: dto.costoEstimado,
+					activo: dto.activo,
 				},
+				include: PROCEDIMIENTO_INCLUDE,
 			});
 		}
 
-		return this.prisma.procedimiento.update({
-			where: { id: existing.id },
-			data: {
-				...(dto.sectorResponsableId !== undefined
-					? { sectorResponsableId: dto.sectorResponsableId }
-					: {}),
-				nombre: dto.nombre,
-				tipo: dto.tipo,
-				descripcion: dto.descripcion,
-				planillaLecturas: dto.planillaLecturas as Prisma.InputJsonValue | undefined,
-				observaciones: dto.observaciones,
-				...periodicidad,
-				tolerancia: dto.tolerancia,
-				duracionEstimada: dto.duracionEstimada,
-				hsHombre: dto.hsHombre,
-				cantOperarios: dto.cantOperarios,
-				indisponibilidadEstimada: dto.indisponibilidadEstimada,
-				costoEstimado: dto.costoEstimado,
-				activo: dto.activo,
-				versionActual: debeVersionar ? existing.versionActual + 1 : undefined,
-			},
-			include: PROCEDIMIENTO_INCLUDE,
+		return this.prisma.$transaction(async (tx) => {
+			await this.guardarSnapshot(
+				tx as Prisma.TransactionClient,
+				existing,
+				currentUser.id,
+			);
+			return tx.procedimiento.update({
+				where: { id: existing.id },
+				data: {
+					...(dto.sectorResponsableId !== undefined
+						? { sectorResponsableId: dto.sectorResponsableId }
+						: {}),
+					nombre: dto.nombre,
+					tipo: dto.tipo,
+					descripcion: dto.descripcion,
+					planillaLecturas: dto.planillaLecturas as Prisma.InputJsonValue | undefined,
+					observaciones: dto.observaciones,
+					...periodicidad,
+					tolerancia: dto.tolerancia,
+					duracionEstimada: dto.duracionEstimada,
+					hsHombre: dto.hsHombre,
+					cantOperarios: dto.cantOperarios,
+					indisponibilidadEstimada: dto.indisponibilidadEstimada,
+					costoEstimado: dto.costoEstimado,
+					activo: dto.activo,
+					versionActual: existing.versionActual + 1,
+				},
+				include: PROCEDIMIENTO_INCLUDE,
+			});
 		});
 	}
 
 	async listarVersiones(id: string, currentUser: AuthUser) {
-		await this.findOne(id, currentUser);
-		return this.prisma.procedimientoVersion.findMany({
+		const procedimiento = await this.findOne(id, currentUser);
+		const versiones = await this.prisma.procedimientoVersion.findMany({
 			where: { procedimientoId: id },
 			orderBy: { version: 'desc' },
 			select: {
@@ -321,6 +347,129 @@ export class ProcedimientosService {
 				createdById: true,
 				snapshot: true,
 			},
+		});
+
+		const authorIds = [
+			...new Set(
+				versiones
+					.map((v) => v.createdById)
+					.filter((x): x is string => !!x),
+			),
+		];
+		const authors = authorIds.length
+			? await this.prisma.usuario.findMany({
+					where: { id: { in: authorIds } },
+					select: { id: true, nombreUsuario: true },
+				})
+			: [];
+		const authorMap = Object.fromEntries(
+			authors.map((a) => [a.id, a.nombreUsuario]),
+		);
+
+		const actual = {
+			id: null as string | null,
+			version: procedimiento.versionActual,
+			createdAt: procedimiento.updatedAt,
+			createdById: null as string | null,
+			snapshot: this.snapshotDe(procedimiento),
+			creadoPor: null as string | null,
+			esActual: true,
+		};
+
+		return {
+			procedimiento: {
+				id: procedimiento.id,
+				codigo: procedimiento.codigo,
+				nombre: procedimiento.nombre,
+				versionActual: procedimiento.versionActual,
+			},
+			versiones: [
+				actual,
+				...versiones.map((v) => ({
+					...v,
+					creadoPor: v.createdById
+						? (authorMap[v.createdById] ?? null)
+						: null,
+					esActual: false,
+				})),
+			],
+		};
+	}
+
+	async restaurarVersion(
+		id: string,
+		versionId: string,
+		currentUser: AuthUser,
+	) {
+		const existing = await this.findOne(id, currentUser);
+		const historica = await this.prisma.procedimientoVersion.findFirst({
+			where: { id: versionId, procedimientoId: id },
+		});
+
+		if (!historica) {
+			throw new NotFoundException('Versión no encontrada');
+		}
+
+		const snap = this.parseSnapshot(historica.snapshot);
+		const tipo = (snap.tipo as TipoMantenimiento | undefined) ?? existing.tipo;
+		const periodicidadInput = {
+			periodicidadTipo: snap.periodicidadTipo ?? existing.periodicidadTipo,
+			periodicidadValor: snap.periodicidadValor ?? existing.periodicidadValor,
+			criterioProgramacion:
+				snap.criterioProgramacion ?? existing.criterioProgramacion,
+		};
+		this.assertPeriodicidad(tipo, periodicidadInput);
+		const periodicidad = this.resolvePeriodicidad(
+			tipo,
+			periodicidadInput,
+			existing,
+		);
+
+		return this.prisma.$transaction(async (tx) => {
+			await this.guardarSnapshot(
+				tx as Prisma.TransactionClient,
+				existing,
+				currentUser.id,
+			);
+			return tx.procedimiento.update({
+				where: { id: existing.id },
+				data: {
+					nombre: snap.nombre ?? existing.nombre,
+					tipo,
+					descripcion:
+						snap.descripcion !== undefined
+							? snap.descripcion
+							: existing.descripcion,
+					planillaLecturas: (snap.planillaLecturas ??
+						existing.planillaLecturas) as Prisma.InputJsonValue,
+					observaciones:
+						snap.observaciones !== undefined
+							? snap.observaciones
+							: existing.observaciones,
+					...periodicidad,
+					tolerancia: snap.tolerancia ?? existing.tolerancia,
+					duracionEstimada:
+						snap.duracionEstimada !== undefined
+							? snap.duracionEstimada
+							: existing.duracionEstimada,
+					hsHombre:
+						snap.hsHombre !== undefined ? snap.hsHombre : existing.hsHombre,
+					cantOperarios:
+						snap.cantOperarios !== undefined
+							? snap.cantOperarios
+							: existing.cantOperarios,
+					indisponibilidadEstimada:
+						snap.indisponibilidadEstimada !== undefined
+							? snap.indisponibilidadEstimada
+							: existing.indisponibilidadEstimada,
+					costoEstimado:
+						snap.costoEstimado !== undefined
+							? snap.costoEstimado
+							: existing.costoEstimado,
+					versionActual: existing.versionActual + 1,
+				},
+				include: PROCEDIMIENTO_INCLUDE,
+			});
 		});
 	}
 
@@ -659,6 +808,150 @@ export class ProcedimientosService {
 		}
 
 		return [...result];
+	}
+
+	private snapshotDe(p: {
+		nombre: string;
+		tipo: TipoMantenimiento;
+		descripcion: string | null;
+		planillaLecturas: Prisma.JsonValue;
+		observaciones: string | null;
+		periodicidadTipo: PeriodicidadTipo | null;
+		periodicidadValor: number | null;
+		criterioProgramacion: CriterioProgramacion | null;
+		tolerancia: number;
+		duracionEstimada: number | null;
+		hsHombre: Prisma.Decimal | number | null;
+		cantOperarios: number | null;
+		indisponibilidadEstimada: number | null;
+		costoEstimado: Prisma.Decimal | number | null;
+		versionActual: number;
+	}): Prisma.InputJsonObject {
+		return {
+			nombre: p.nombre,
+			tipo: p.tipo,
+			descripcion: p.descripcion,
+			planillaLecturas: p.planillaLecturas as Prisma.InputJsonValue,
+			observaciones: p.observaciones,
+			periodicidadTipo: p.periodicidadTipo,
+			periodicidadValor: p.periodicidadValor,
+			criterioProgramacion: p.criterioProgramacion,
+			tolerancia: p.tolerancia,
+			duracionEstimada: p.duracionEstimada,
+			hsHombre: p.hsHombre != null ? Number(p.hsHombre) : null,
+			cantOperarios: p.cantOperarios,
+			indisponibilidadEstimada: p.indisponibilidadEstimada,
+			costoEstimado: p.costoEstimado != null ? Number(p.costoEstimado) : null,
+			versionActual: p.versionActual,
+		};
+	}
+
+	private parseSnapshot(raw: Prisma.JsonValue): {
+		nombre?: string;
+		tipo?: TipoMantenimiento;
+		descripcion?: string | null;
+		planillaLecturas?: Prisma.InputJsonValue;
+		observaciones?: string | null;
+		periodicidadTipo?: PeriodicidadTipo | null;
+		periodicidadValor?: number | null;
+		criterioProgramacion?: CriterioProgramacion | null;
+		tolerancia?: number;
+		duracionEstimada?: number | null;
+		hsHombre?: number | null;
+		cantOperarios?: number | null;
+		indisponibilidadEstimada?: number | null;
+		costoEstimado?: number | null;
+	} {
+		if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+			throw new BadRequestException('Snapshot de versión inválido');
+		}
+		const snap = raw as Record<string, unknown>;
+		const num = (v: unknown): number | null => {
+			if (v == null || v === '') return null;
+			const n = typeof v === 'number' ? v : Number(v);
+			return Number.isFinite(n) ? n : null;
+		};
+		const has = (key: string) => Object.prototype.hasOwnProperty.call(snap, key);
+		return {
+			nombre: typeof snap.nombre === 'string' ? snap.nombre : undefined,
+			tipo:
+				typeof snap.tipo === 'string'
+					? (snap.tipo as TipoMantenimiento)
+					: undefined,
+			descripcion:
+				typeof snap.descripcion === 'string' || snap.descripcion == null
+					? (snap.descripcion as string | null)
+					: undefined,
+			planillaLecturas: Array.isArray(snap.planillaLecturas)
+				? (snap.planillaLecturas as Prisma.InputJsonValue)
+				: undefined,
+			observaciones:
+				typeof snap.observaciones === 'string' || snap.observaciones == null
+					? (snap.observaciones as string | null)
+					: undefined,
+			periodicidadTipo:
+				typeof snap.periodicidadTipo === 'string' || snap.periodicidadTipo == null
+					? (snap.periodicidadTipo as PeriodicidadTipo | null)
+					: undefined,
+			periodicidadValor: has('periodicidadValor')
+				? num(snap.periodicidadValor)
+				: undefined,
+			criterioProgramacion:
+				typeof snap.criterioProgramacion === 'string' ||
+				snap.criterioProgramacion == null
+					? (snap.criterioProgramacion as CriterioProgramacion | null)
+					: undefined,
+			tolerancia: has('tolerancia') ? (num(snap.tolerancia) ?? undefined) : undefined,
+			duracionEstimada: has('duracionEstimada')
+				? num(snap.duracionEstimada)
+				: undefined,
+			hsHombre: has('hsHombre') ? num(snap.hsHombre) : undefined,
+			cantOperarios: has('cantOperarios') ? num(snap.cantOperarios) : undefined,
+			indisponibilidadEstimada: has('indisponibilidadEstimada')
+				? num(snap.indisponibilidadEstimada)
+				: undefined,
+			costoEstimado: has('costoEstimado') ? num(snap.costoEstimado) : undefined,
+		};
+	}
+
+	private async guardarSnapshot(
+		tx: Prisma.TransactionClient,
+		existing: {
+			id: string;
+			versionActual: number;
+			nombre: string;
+			tipo: TipoMantenimiento;
+			descripcion: string | null;
+			planillaLecturas: Prisma.JsonValue;
+			observaciones: string | null;
+			periodicidadTipo: PeriodicidadTipo | null;
+			periodicidadValor: number | null;
+			criterioProgramacion: CriterioProgramacion | null;
+			tolerancia: number;
+			duracionEstimada: number | null;
+			hsHombre: Prisma.Decimal | number | null;
+			cantOperarios: number | null;
+			indisponibilidadEstimada: number | null;
+			costoEstimado: Prisma.Decimal | number | null;
+		},
+		createdById: string,
+	) {
+		const agg = await tx.procedimientoVersion.aggregate({
+			where: { procedimientoId: existing.id },
+			_max: { version: true },
+		});
+		const version = Math.max(
+			existing.versionActual,
+			(agg._max.version ?? 0) + 1,
+		);
+		await tx.procedimientoVersion.create({
+			data: {
+				procedimientoId: existing.id,
+				version,
+				createdById,
+				snapshot: this.snapshotDe(existing),
+			},
+		});
 	}
 
 	private async assertSectorResponsable(

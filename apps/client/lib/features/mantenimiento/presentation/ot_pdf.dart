@@ -6,22 +6,26 @@ import '../../auth/application/auth_controller.dart';
 
 Future<void> abrirPdfOt(WidgetRef ref, String otId) async {
 	final api = ref.read(apiClientProvider);
+	Object? pdfError;
 	try {
 		final bytes = await api.getBytes('ot/$otId/pdf/file');
-		final meta = await api.getJson('ot/$otId/pdf');
-		final numero = meta['numero']?.toString() ?? otId;
-		await openPdfBytes(bytes, 'OT-$numero.pdf');
+		await openPdfBytes(bytes, 'OT-$otId.pdf');
 		return;
-	} catch (_) {
-		// Fallback HTML imprimible si Puppeteer no está disponible.
+	} catch (e) {
+		pdfError = e;
 	}
 
-	final data = await api.getJson('ot/$otId/pdf');
-	final html = data['html'] as String?;
-	if (html == null || html.isEmpty) {
-		throw Exception('No se pudo generar el PDF de la OT');
+	try {
+		final data = await api.getJson('ot/$otId/pdf');
+		final html = data['html'] as String?;
+		final numero = data['numero']?.toString() ?? otId;
+		if (html == null || html.isEmpty) {
+			throw Exception('No se pudo generar el PDF de la OT');
+		}
+		await openHtmlForPrint(html, suggestedName: 'OT-$numero.html');
+	} catch (_) {
+		throw Exception('No se pudo descargar el PDF: $pdfError');
 	}
-	openHtmlForPrint(html);
 }
 
 Future<void> abrirPdfOtList(WidgetRef ref, List<String> otIds) async {

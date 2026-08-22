@@ -338,6 +338,14 @@ export class OtService {
 		}
 		if (fechaNecesaria > necesariasAl) return null;
 
+		const cubiertoPorPadre = await this.estaCubiertoPorInclusion(
+			procedimiento.id,
+			asociacion.equipoId,
+			fechaNecesaria,
+			necesariasAl,
+		);
+		if (cubiertoPorPadre) return null;
+
 		const diasAtraso = Math.max(
 			0,
 			Math.floor(
@@ -2048,5 +2056,80 @@ export class OtService {
 				usuarioId,
 			},
 		});
+	}
+
+	/**
+	 * Si el procedimiento hijo está "incluido en" un padre, y el padre tiene
+	 * OT abierta o realizada reciente en el mismo equipo, el hijo no es necesario.
+	 */
+	private async estaCubiertoPorInclusion(
+		hijoProcedimientoId: string,
+		equipoId: string,
+		fechaNecesariaHijo: Date,
+		necesariasAl: Date,
+	): Promise<boolean> {
+		const inclusiones = await this.prisma.procedimientoInclusion.findMany({
+			where: { hijoId: hijoProcedimientoId },
+			select: {
+				padreId: true,
+				padre: {
+					select: {
+						id: true,
+						periodicidadValor: true,
+						periodicidadTipo: true,
+					},
+				},
+			},
+		});
+		if (inclusiones.length === 0) return false;
+
+		for (const inc of inclusiones) {
+			const otAbiertaPadre = await this.prisma.ordenTrabajo.findFirst({
+				where: {
+					procedimientoId: inc.padreId,
+					equipoId,
+					estado: {
+						in: [
+							'necesaria_de_emitir',
+							'pendiente',
+							'pendiente_panol',
+							'en_ejecucion',
+						],
+					},
+				},
+				select: { id: true },
+			});
+			if (otAbiertaPadre) return true;
+
+			const ultimaRealizadaPadre = await this.prisma.ordenTrabajo.findFirst({
+				where: {
+					procedimientoId: inc.padreId,
+					equipoId,
+					estado: 'realizada',
+				},
+				orderBy: [{ fechaEjecucion: 'desc' }, { fechaProgramacion: 'desc' }],
+				select: { fechaEjecucion: true, fechaProgramacion: true },
+			});
+			if (!ultimaRealizadaPadre) continue;
+
+			const fechaPadre = this.startOfDay(
+				ultimaRealizadaPadre.fechaEjecucion ??
+					ultimaRealizadaPadre.fechaProgramacion,
+			);
+			// Cubierto si el padre se realizó en o después de la fecha en que el hijo era necesario
+			if (fechaPadre >= fechaNecesariaHijo && fechaPadre <= necesariasAl) {
+				return true;
+			}
+			const periodoPadre = inc.padre.periodicidadValor;
+			if (
+				inc.padre.periodicidadTipo === 'tiempo' &&
+				periodoPadre &&
+				fechaPadre <= fechaNecesariaHijo &&
+				this.addDays(fechaPadre, periodoPadre) >= fechaNecesariaHijo
+			) {
+				return true;
+			}
+		}
+		return false;
 	}
 }

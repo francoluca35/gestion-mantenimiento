@@ -410,9 +410,27 @@ model Procedimiento {
 	alcances          ProcedimientoAlcance[]
 	ordenes           OrdenTrabajo[]
 	versiones         ProcedimientoVersion[]
+	incluidoEn        ProcedimientoInclusion[] @relation("InclusionComoHijo")
+	incluye           ProcedimientoInclusion[] @relation("InclusionComoPadre")
 
 	@@index([sucursalId, activo])
 	@@map("procedimientos")
+}
+
+/// El hijo (periodicidad más corta) está incluido en el padre (más larga).
+/// Así, al emitir/realizar el padre, el hijo no aparece como OT necesaria.
+model ProcedimientoInclusion {
+	id        String   @id @default(uuid()) @db.Uuid
+	hijoId    String   @map("hijo_id") @db.Uuid
+	padreId   String   @map("padre_id") @db.Uuid
+	createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+	hijo  Procedimiento @relation("InclusionComoHijo", fields: [hijoId], references: [id], onDelete: Cascade)
+	padre Procedimiento @relation("InclusionComoPadre", fields: [padreId], references: [id], onDelete: Cascade)
+
+	@@unique([hijoId, padreId])
+	@@index([padreId])
+	@@map("procedimiento_inclusiones")
 }
 
 model ProcedimientoVersion {

@@ -52,15 +52,18 @@ class _PlantaEquipoFichaState extends ConsumerState<PlantaEquipoFicha>
 	List<Map<String, dynamic>> _procedimientos = [];
 	List<Map<String, dynamic>> _documentos = [];
 	List<Map<String, dynamic>> _componentes = [];
+	List<Map<String, dynamic>> _repuestos = [];
 	bool _loadingHistorial = false;
 	bool _loadingProcedimientos = false;
 	bool _loadingDocumentos = false;
 	bool _loadingComponentes = false;
+	bool _loadingRepuestos = false;
 	bool _togglingFuera = false;
 	String? _historialError;
 	String? _procedimientosError;
 	String? _documentosError;
 	String? _componentesError;
+	String? _repuestosError;
 
 	AuthUser? get _user => ref.read(authControllerProvider).session?.usuario;
 
@@ -87,7 +90,7 @@ class _PlantaEquipoFichaState extends ConsumerState<PlantaEquipoFicha>
 	@override
 	void initState() {
 		super.initState();
-		_tabs = TabController(length: 6, vsync: this);
+		_tabs = TabController(length: 7, vsync: this);
 		_tabs.addListener(_onTabChanged);
 	}
 
@@ -110,6 +113,7 @@ class _PlantaEquipoFichaState extends ConsumerState<PlantaEquipoFicha>
 			_procedimientos = [];
 			_documentos = [];
 			_componentes = [];
+			_repuestos = [];
 			_loadTabData(_tabs.index);
 		}
 	}
@@ -175,6 +179,22 @@ class _PlantaEquipoFichaState extends ConsumerState<PlantaEquipoFicha>
 				if (mounted) setState(() => _documentosError = error.toString());
 			} finally {
 				if (mounted) setState(() => _loadingDocumentos = false);
+			}
+		}
+
+		if (index == 6 && _repuestos.isEmpty && !_loadingRepuestos) {
+			setState(() {
+				_loadingRepuestos = true;
+				_repuestosError = null;
+			});
+			try {
+				final data =
+						await ref.read(apiClientProvider).getList('equipos/$_equipoId/repuestos');
+				if (mounted) setState(() => _repuestos = data.cast<Map<String, dynamic>>());
+			} catch (error) {
+				if (mounted) setState(() => _repuestosError = error.toString());
+			} finally {
+				if (mounted) setState(() => _loadingRepuestos = false);
 			}
 		}
 	}
@@ -474,6 +494,103 @@ class _PlantaEquipoFichaState extends ConsumerState<PlantaEquipoFicha>
 		}
 	}
 
+	Future<void> _agregarRepuesto() async {
+		final result = await showDialog<Map<String, dynamic>>(
+			context: context,
+			builder: (ctx) => _AgregarRepuestoDialog(equipoId: _equipoId),
+		);
+		if (result == null || !mounted) return;
+		try {
+			await ref.read(apiClientProvider).postJson(
+				'equipos/$_equipoId/repuestos',
+				result,
+			);
+			if (!mounted) return;
+			setState(() => _repuestos = []);
+			await _loadTabData(6);
+		} catch (error) {
+			if (!mounted) return;
+			ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+		}
+	}
+
+	Future<void> _editarRepuesto(Map<String, dynamic> repuesto) async {
+		final qtyCtrl = TextEditingController(
+			text: repuesto['cantidadSugerida']?.toString() ?? '',
+		);
+		final obsCtrl = TextEditingController(
+			text: repuesto['observaciones'] as String? ?? '',
+		);
+		final ok = await showDialog<bool>(
+			context: context,
+			builder: (ctx) => AlertDialog(
+				title: const Text('Editar repuesto'),
+				content: Column(
+					mainAxisSize: MainAxisSize.min,
+					children: [
+						TextField(
+							controller: qtyCtrl,
+							keyboardType: const TextInputType.numberWithOptions(decimal: true),
+							decoration: const InputDecoration(
+								labelText: 'Cantidad sugerida',
+							),
+						),
+						const SizedBox(height: 8),
+						TextField(
+							controller: obsCtrl,
+							decoration: const InputDecoration(labelText: 'Observaciones'),
+							maxLines: 2,
+						),
+					],
+				),
+				actions: [
+					TextButton(
+						onPressed: () => Navigator.pop(ctx, false),
+						child: const Text('Cancelar'),
+					),
+					FilledButton(
+						onPressed: () => Navigator.pop(ctx, true),
+						child: const Text('Guardar'),
+					),
+				],
+			),
+		);
+		final qtyRaw = qtyCtrl.text.trim();
+		final obs = obsCtrl.text.trim();
+		qtyCtrl.dispose();
+		obsCtrl.dispose();
+		if (ok != true || !mounted) return;
+
+		try {
+			await ref.read(apiClientProvider).patchJson(
+				'equipos/$_equipoId/repuestos/${repuesto['id']}',
+				{
+					'cantidadSugerida': qtyRaw.isEmpty ? null : num.tryParse(qtyRaw),
+					'observaciones': obs.isEmpty ? null : obs,
+				},
+			);
+			if (!mounted) return;
+			setState(() => _repuestos = []);
+			await _loadTabData(6);
+		} catch (error) {
+			if (!mounted) return;
+			ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+		}
+	}
+
+	Future<void> _eliminarRepuesto(String repuestoId) async {
+		try {
+			await ref.read(apiClientProvider).deleteJson(
+						'equipos/$_equipoId/repuestos/$repuestoId',
+					);
+			if (!mounted) return;
+			setState(() => _repuestos.removeWhere((r) => r['id'] == repuestoId));
+		} catch (error) {
+			if (!mounted) return;
+			ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+		}
+	}
+
 	Future<void> _toggleFueraServicio(bool fuera) async {
 		setState(() => _togglingFuera = true);
 		try {
@@ -555,6 +672,7 @@ class _PlantaEquipoFichaState extends ConsumerState<PlantaEquipoFicha>
 						Tab(icon: Icon(Icons.history_rounded, size: 18), text: 'Historial'),
 						Tab(icon: Icon(Icons.description_outlined, size: 18), text: 'Procedimientos'),
 						Tab(icon: Icon(Icons.folder_open_rounded, size: 18), text: 'Documentos'),
+						Tab(icon: Icon(Icons.inventory_2_outlined, size: 18), text: 'Repuestos'),
 					],
 				),
 				const SizedBox(height: 12),
@@ -636,6 +754,19 @@ class _PlantaEquipoFichaState extends ConsumerState<PlantaEquipoFicha>
 								onRetry: () {
 									_documentos = [];
 									_loadTabData(5);
+								},
+							),
+							_RepuestosPanel(
+								loading: _loadingRepuestos,
+								error: _repuestosError,
+								items: _repuestos,
+								canEditar: _canModificar,
+								onAgregar: _agregarRepuesto,
+								onEditar: _editarRepuesto,
+								onEliminar: _canModificar ? _eliminarRepuesto : null,
+								onRetry: () {
+									_repuestos = [];
+									_loadTabData(6);
 								},
 							),
 						],
@@ -1004,6 +1135,286 @@ class _DocumentosPanel extends StatelessWidget {
 							},
 						),
 					),
+			],
+		);
+	}
+}
+
+class _RepuestosPanel extends StatelessWidget {
+	const _RepuestosPanel({
+		required this.loading,
+		required this.error,
+		required this.items,
+		required this.onRetry,
+		this.canEditar = false,
+		this.onAgregar,
+		this.onEditar,
+		this.onEliminar,
+	});
+
+	final bool loading;
+	final String? error;
+	final List<Map<String, dynamic>> items;
+	final VoidCallback onRetry;
+	final bool canEditar;
+	final VoidCallback? onAgregar;
+	final Future<void> Function(Map<String, dynamic> repuesto)? onEditar;
+	final Future<void> Function(String id)? onEliminar;
+
+	@override
+	Widget build(BuildContext context) {
+		if (loading) {
+			return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+		}
+		if (error != null) {
+			return Center(
+				child: Column(
+					mainAxisSize: MainAxisSize.min,
+					children: [
+						Text(error!),
+						TextButton(onPressed: onRetry, child: const Text('Reintentar')),
+					],
+				),
+			);
+		}
+
+		return Column(
+			children: [
+				if (canEditar && onAgregar != null)
+					Align(
+						alignment: Alignment.centerRight,
+						child: TextButton.icon(
+							onPressed: onAgregar,
+							icon: const Icon(Icons.add_rounded, size: 18),
+							label: const Text('Agregar repuesto'),
+						),
+					),
+				if (items.isEmpty)
+					const Expanded(
+						child: PlantaEmptyState(
+							icon: Icons.inventory_2_outlined,
+							title: 'Sin repuestos vinculados',
+							message:
+									'Asociá materiales del pañol que suelen usarse en esta máquina.',
+						),
+					)
+				else
+					Expanded(
+						child: ListView.separated(
+							itemCount: items.length,
+							separatorBuilder: (_, __) => const SizedBox(height: 8),
+							itemBuilder: (_, i) {
+								final row = items[i];
+								final material =
+										(row['material'] as Map?)?.cast<String, dynamic>() ?? {};
+								final unidad =
+										(material['unidad'] as Map?)?.cast<String, dynamic>();
+								final qty = row['cantidadSugerida'];
+								final obs = row['observaciones'] as String?;
+								final subtitle = [
+									if (material['marca'] != null &&
+											'${material['marca']}'.trim().isNotEmpty)
+										'Marca: ${material['marca']}',
+									if (qty != null)
+										'Cant. sugerida: $qty${unidad?['codigo'] != null ? ' ${unidad!['codigo']}' : ''}',
+									if (obs != null && obs.trim().isNotEmpty) obs,
+								].join(' · ');
+								return Material(
+									color: Theme.of(context)
+											.colorScheme
+											.surfaceContainerHighest
+											.withValues(alpha: 0.35),
+									borderRadius: BorderRadius.circular(12),
+									child: ListTile(
+										shape: RoundedRectangleBorder(
+											borderRadius: BorderRadius.circular(12),
+										),
+										leading: CircleAvatar(
+											backgroundColor:
+													AppColors.brandGreen.withValues(alpha: 0.15),
+											child: const Icon(
+												Icons.inventory_2_outlined,
+												color: AppColors.brandGreenDark,
+												size: 20,
+											),
+										),
+										title: Text(
+											'#${material['codigo'] ?? '—'} · ${material['nombre'] ?? 'Material'}',
+										),
+										subtitle: subtitle.isEmpty ? null : Text(subtitle),
+										trailing: Row(
+											mainAxisSize: MainAxisSize.min,
+											children: [
+												if (onEditar != null)
+													IconButton(
+														tooltip: 'Editar',
+														icon: const Icon(Icons.edit_outlined, size: 20),
+														onPressed: () => onEditar!(row),
+													),
+												if (onEliminar != null)
+													IconButton(
+														tooltip: 'Quitar',
+														icon: const Icon(Icons.delete_outline_rounded, size: 20),
+														onPressed: () => onEliminar!(row['id'] as String),
+													),
+											],
+										),
+									),
+								);
+							},
+						),
+					),
+			],
+		);
+	}
+}
+
+class _AgregarRepuestoDialog extends ConsumerStatefulWidget {
+	const _AgregarRepuestoDialog({required this.equipoId});
+
+	final String equipoId;
+
+	@override
+	ConsumerState<_AgregarRepuestoDialog> createState() =>
+			_AgregarRepuestoDialogState();
+}
+
+class _AgregarRepuestoDialogState extends ConsumerState<_AgregarRepuestoDialog> {
+	final _searchCtrl = TextEditingController();
+	final _qtyCtrl = TextEditingController();
+	final _obsCtrl = TextEditingController();
+	List<Map<String, dynamic>> _resultados = [];
+	Map<String, dynamic>? _selected;
+	bool _searching = false;
+	String? _error;
+
+	@override
+	void initState() {
+		super.initState();
+		WidgetsBinding.instance.addPostFrameCallback((_) => _buscar(''));
+	}
+
+	@override
+	void dispose() {
+		_searchCtrl.dispose();
+		_qtyCtrl.dispose();
+		_obsCtrl.dispose();
+		super.dispose();
+	}
+
+	Future<void> _buscar(String q) async {
+		setState(() {
+			_searching = true;
+			_error = null;
+		});
+		try {
+			final encoded = Uri.encodeQueryComponent(q.trim());
+			final data = await ref.read(apiClientProvider).getList(
+						'equipos/${widget.equipoId}/repuestos/buscar-materiales?q=$encoded',
+					);
+			if (!mounted) return;
+			setState(() {
+				_resultados = data.cast<Map<String, dynamic>>();
+				_searching = false;
+			});
+		} catch (e) {
+			if (!mounted) return;
+			setState(() {
+				_error = e.toString();
+				_searching = false;
+			});
+		}
+	}
+
+	@override
+	Widget build(BuildContext context) {
+		return AlertDialog(
+			title: const Text('Agregar repuesto'),
+			content: SizedBox(
+				width: 420,
+				child: Column(
+					mainAxisSize: MainAxisSize.min,
+					children: [
+						TextField(
+							controller: _searchCtrl,
+							decoration: InputDecoration(
+								labelText: 'Buscar material',
+								suffixIcon: IconButton(
+									icon: const Icon(Icons.search),
+									onPressed: () => _buscar(_searchCtrl.text),
+								),
+							),
+							onSubmitted: _buscar,
+						),
+						const SizedBox(height: 8),
+						SizedBox(
+							height: 180,
+							child: _searching
+									? const Center(
+											child: CircularProgressIndicator(strokeWidth: 2),
+										)
+									: _error != null
+											? Center(child: Text(_error!))
+											: _resultados.isEmpty
+													? const Center(child: Text('Sin resultados'))
+													: ListView.builder(
+															itemCount: _resultados.length,
+															itemBuilder: (_, i) {
+																final m = _resultados[i];
+																final selected = _selected?['id'] == m['id'];
+																return ListTile(
+																	dense: true,
+																	selected: selected,
+																	title: Text(
+																		'#${m['codigo']} · ${m['nombre']}',
+																		style: const TextStyle(fontSize: 13),
+																	),
+																	subtitle: m['marca'] == null
+																			? null
+																			: Text('${m['marca']}'),
+																	onTap: () => setState(() => _selected = m),
+																);
+															},
+														),
+						),
+						const SizedBox(height: 8),
+						TextField(
+							controller: _qtyCtrl,
+							keyboardType:
+									const TextInputType.numberWithOptions(decimal: true),
+							decoration: const InputDecoration(
+								labelText: 'Cantidad sugerida (opcional)',
+							),
+						),
+						const SizedBox(height: 8),
+						TextField(
+							controller: _obsCtrl,
+							decoration: const InputDecoration(
+								labelText: 'Observaciones (opcional)',
+							),
+						),
+					],
+				),
+			),
+			actions: [
+				TextButton(
+					onPressed: () => Navigator.pop(context),
+					child: const Text('Cancelar'),
+				),
+				FilledButton(
+					onPressed: _selected == null
+							? null
+							: () {
+									final qty = _qtyCtrl.text.trim();
+									final obs = _obsCtrl.text.trim();
+									Navigator.pop(context, {
+										'materialId': _selected!['id'],
+										if (qty.isNotEmpty) 'cantidadSugerida': num.tryParse(qty),
+										if (obs.isNotEmpty) 'observaciones': obs,
+									});
+								},
+					child: const Text('Agregar'),
+				),
 			],
 		);
 	}

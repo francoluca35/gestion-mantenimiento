@@ -33,6 +33,7 @@ import {
 } from './dto/preparacion-ot.dto';
 import { RegistrarFirmaDto } from './dto/registrar-firma.dto';
 import { ReabrirOtDto } from './dto/reabrir-ot.dto';
+import { ReprogramarOtDto } from './dto/reprogramar-ot.dto';
 import { OtPdfBinaryService } from './ot-pdf-binary.service';
 import { OtService } from './ot.service';
 
@@ -221,6 +222,16 @@ export class OtController {
 		@CurrentUser() user: AuthUser,
 	) {
 		return this.otService.asignar(id, dto, user);
+	}
+
+	@Patch(':id/reprogramar')
+	@RequiereDerecho('programacion.ordenes_trabajo.buscar_y_actualizar')
+	reprogramar(
+		@Param('id', ParseUUIDPipe) id: string,
+		@Body() dto: ReprogramarOtDto,
+		@CurrentUser() user: AuthUser,
+	) {
+		return this.otService.reprogramar(id, dto, user);
 	}
 
 	@Patch(':id/motivo-pendiente')

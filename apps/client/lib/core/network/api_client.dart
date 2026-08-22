@@ -5,15 +5,27 @@ import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 
 class ApiClient {
-	ApiClient({http.Client? client, this.getAccessToken})
-			: _client = client ?? http.Client();
+	ApiClient({
+		http.Client? client,
+		this.getAccessToken,
+		this.getSucursalId,
+	}) : _client = client ?? http.Client();
 
 	final http.Client _client;
 	final Future<String?> Function()? getAccessToken;
+	final Future<String?> Function()? getSucursalId;
 
-	Uri _uri(String path) {
+	Future<Uri> _uri(String path) async {
 		final normalized = path.startsWith('/') ? path.substring(1) : path;
-		return Uri.parse('${AppConfig.apiBaseUrl}/$normalized');
+		var full = '${AppConfig.apiBaseUrl}/$normalized';
+		if (getSucursalId != null && !full.contains('sucursalId=')) {
+			final sucursalId = await getSucursalId!();
+			if (sucursalId != null && sucursalId.isNotEmpty) {
+				final sep = full.contains('?') ? '&' : '?';
+				full = '$full${sep}sucursalId=${Uri.encodeQueryComponent(sucursalId)}';
+			}
+		}
+		return Uri.parse(full);
 	}
 
 	Future<Map<String, String>> _headers({bool auth = true}) async {
@@ -34,7 +46,7 @@ class ApiClient {
 
 	Future<Map<String, dynamic>> getJson(String path, {bool auth = true}) async {
 		final response = await _client.get(
-			_uri(path),
+			await _uri(path),
 			headers: await _headers(auth: auth),
 		);
 		return _decodeMap(response);
@@ -42,7 +54,7 @@ class ApiClient {
 
 	Future<List<dynamic>> getList(String path, {bool auth = true}) async {
 		final response = await _client.get(
-			_uri(path),
+			await _uri(path),
 			headers: await _headers(auth: auth),
 		);
 		_ensureSuccess(response);
@@ -55,7 +67,7 @@ class ApiClient {
 		bool auth = true,
 	}) async {
 		final response = await _client.post(
-			_uri(path),
+			await _uri(path),
 			headers: await _headers(auth: auth),
 			body: jsonEncode(body),
 		);
@@ -74,7 +86,7 @@ class ApiClient {
 						? uploadPath.substring(1)
 						: uploadPath;
 		final response = await _client.put(
-			_uri(normalized),
+			await _uri(normalized),
 			headers: {
 				...(await _headers(auth: auth)),
 				'Content-Type': contentType,
@@ -89,7 +101,7 @@ class ApiClient {
 		Map<String, dynamic> body,
 	) async {
 		final response = await _client.patch(
-			_uri(path),
+			await _uri(path),
 			headers: await _headers(),
 			body: jsonEncode(body),
 		);
@@ -102,7 +114,7 @@ class ApiClient {
 		bool auth = true,
 	}) async {
 		final response = await _client.put(
-			_uri(path),
+			await _uri(path),
 			headers: await _headers(auth: auth),
 			body: jsonEncode(body),
 		);
@@ -111,7 +123,7 @@ class ApiClient {
 
 	Future<Map<String, dynamic>> deleteJson(String path) async {
 		final response = await _client.delete(
-			_uri(path),
+			await _uri(path),
 			headers: await _headers(),
 		);
 		return _decodeMap(response);
@@ -121,7 +133,7 @@ class ApiClient {
 		final headers = await _headers(auth: auth);
 		headers['Accept'] = 'application/pdf,*/*';
 		final response = await _client.get(
-			_uri(path),
+			await _uri(path),
 			headers: headers,
 		);
 		_ensureSuccess(response);

@@ -102,4 +102,8 @@ export class CambiarEstadoOcDto {
 	@IsOptional()
 	@IsString()
 	notas?: string;
+
+	@IsOptional()
+	@IsUUID()
+	panolId?: string;
 }

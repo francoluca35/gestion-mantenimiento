@@ -26,6 +26,7 @@ import {
 } from './dto/preparacion-ot.dto';
 import { RegistrarFirmaDto } from './dto/registrar-firma.dto';
 import { ReabrirOtDto } from './dto/reabrir-ot.dto';
+import { ReprogramarOtDto } from './dto/reprogramar-ot.dto';
 import {
 	AgrupadoGraficos,
 	EjeXGraficos,
@@ -1625,9 +1626,12 @@ export class OtService {
 				],
 			},
 			select: {
+				id: true,
+				numero: true,
 				estado: true,
 				fechaProgramacion: true,
 				fechaEjecucion: true,
+				tecnicoAsignadoId: true,
 				equipo: {
 					select: {
 						id: true,
@@ -1639,6 +1643,19 @@ export class OtService {
 			},
 			take: 5000,
 		});
+
+		const items = ots.map((ot) => ({
+			id: ot.id,
+			numero: ot.numero,
+			estado: ot.estado,
+			fechaProgramacion: ot.fechaProgramacion,
+			tecnicoAsignadoId: ot.tecnicoAsignadoId,
+			equipoId: ot.equipo.id,
+			equipoCodigo: ot.equipo.codigo,
+			equipoNombre: ot.equipo.nombre,
+			sectorId: ot.equipo.ubicacion?.id ?? null,
+			sectorNombre: ot.equipo.ubicacion?.nombre ?? null,
+		}));
 
 		const desde =
 			rango?.gte ??
@@ -1757,6 +1774,7 @@ export class OtService {
 			fechaHasta: this.toDateOnlyString(hasta),
 			dias,
 			filas,
+			items,
 			totalesGenerales: filas.reduce(
 				(acc, f) => {
 					acc.pendientes += f.totales.pendientes;
@@ -1768,6 +1786,51 @@ export class OtService {
 				emptyCelda(),
 			),
 		};
+	}
+
+	async reprogramar(id: string, dto: ReprogramarOtDto, currentUser: AuthUser) {
+		const ot = await this.findOne(id, currentUser);
+		assertSucursalAccess(currentUser, ot.sucursalId);
+
+		const estadosPermitidos: EstadoOt[] = [
+			'pendiente',
+			'necesaria_de_emitir',
+			'en_ejecucion',
+			'pendiente_panol',
+		];
+		if (!estadosPermitidos.includes(ot.estado)) {
+			throw new BadRequestException(
+				'La OT no admite reprogramación en este estado',
+			);
+		}
+
+		if (dto.fechaProgramacion == null && dto.tecnicoAsignadoId == null) {
+			throw new BadRequestException(
+				'Indicá fechaProgramacion y/o tecnicoAsignadoId',
+			);
+		}
+
+		const data: Prisma.OrdenTrabajoUpdateInput = {};
+
+		if (dto.fechaProgramacion != null) {
+			data.fechaProgramacion = new Date(dto.fechaProgramacion);
+		}
+
+		if (dto.tecnicoAsignadoId != null) {
+			const tecnico = await this.prisma.usuario.findUnique({
+				where: { id: dto.tecnicoAsignadoId },
+			});
+			if (!tecnico || !tecnico.activo || tecnico.sucursalId !== ot.sucursalId) {
+				throw new BadRequestException('Técnico inválido');
+			}
+			data.tecnicoAsignado = { connect: { id: dto.tecnicoAsignadoId } };
+		}
+
+		return this.prisma.ordenTrabajo.update({
+			where: { id },
+			data,
+			include: this.otInclude(),
+		});
 	}
 
 	async getGraficos(currentUser: AuthUser, dto: GraficosOtDto) {

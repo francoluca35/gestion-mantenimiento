@@ -61,16 +61,84 @@ class _ComprasPageState extends ConsumerState<ComprasPage>
 		}
 	}
 
-	Future<void> _cambiarEstado(String id, String estado) async {
+	Future<void> _cambiarEstado(
+		String id,
+		String estado, {
+		String? panolId,
+	}) async {
 		try {
 			await ref.read(apiClientProvider).patchJson('ordenes-compra/$id/estado', {
 				'estado': estado,
+				if (panolId != null) 'panolId': panolId,
 			});
 			await _load();
+			if (!mounted) return;
+			if (estado == 'recibida') {
+				ScaffoldMessenger.of(context).showSnackBar(
+					const SnackBar(content: Text('OC recibida e ingresada a stock')),
+				);
+			}
 		} catch (e) {
 			if (!mounted) return;
 			ScaffoldMessenger.of(context).showSnackBar(
 				SnackBar(content: Text('No se pudo actualizar: $e')),
+			);
+		}
+	}
+
+	Future<void> _recibirOc(String id) async {
+		try {
+			final panoles = await ref.read(apiClientProvider).getList('panoles');
+			if (!mounted) return;
+			if (panoles.isEmpty) {
+				ScaffoldMessenger.of(context).showSnackBar(
+					const SnackBar(content: Text('No hay pañoles activos en la sucursal')),
+				);
+				return;
+			}
+			String? panolId = (panoles.first as Map)['id'] as String?;
+			final ok = await showDialog<bool>(
+				context: context,
+				builder: (ctx) {
+					return StatefulBuilder(
+						builder: (ctx, setLocal) {
+							return AlertDialog(
+								title: const Text('Recibir OC'),
+								content: DropdownButtonFormField<String>(
+									value: panolId,
+									decoration: const InputDecoration(labelText: 'Pañol destino'),
+									items: [
+										for (final raw in panoles)
+											DropdownMenuItem(
+												value: (raw as Map)['id'] as String,
+												child: Text('${raw['nombre'] ?? raw['codigo'] ?? raw['id']}'),
+											),
+									],
+									onChanged: (v) => setLocal(() => panolId = v),
+								),
+								actions: [
+									TextButton(
+										onPressed: () => Navigator.pop(ctx, false),
+										child: const Text('Cancelar'),
+									),
+									FilledButton(
+										onPressed: panolId == null
+												? null
+												: () => Navigator.pop(ctx, true),
+										child: const Text('Ingresar a stock'),
+									),
+								],
+							);
+						},
+					);
+				},
+			);
+			if (ok != true || panolId == null) return;
+			await _cambiarEstado(id, 'recibida', panolId: panolId);
+		} catch (e) {
+			if (!mounted) return;
+			ScaffoldMessenger.of(context).showSnackBar(
+				SnackBar(content: Text('No se pudo recibir: $e')),
 			);
 		}
 	}
@@ -363,8 +431,8 @@ class _ComprasPageState extends ConsumerState<ComprasPage>
 																				const SizedBox(height: 8),
 																				FilledButton.tonal(
 																					onPressed: () =>
-																							_cambiarEstado(oc['id'] as String, 'recibida'),
-																					child: const Text('Marcar recibida'),
+																							_recibirOc(oc['id'] as String),
+																					child: const Text('Recibir → stock'),
 																				),
 																			],
 																		],

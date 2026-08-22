@@ -615,6 +615,155 @@ export class ProcedimientosService {
 		});
 	}
 
+	async listarInclusiones(id: string, currentUser: AuthUser) {
+		const hijo = await this.findOne(id, currentUser);
+		const inclusiones = await this.prisma.procedimientoInclusion.findMany({
+			where: { hijoId: id },
+			orderBy: { createdAt: 'asc' },
+			include: {
+				padre: {
+					select: {
+						id: true,
+						codigo: true,
+						nombre: true,
+						tipo: true,
+						periodicidadTipo: true,
+						periodicidadValor: true,
+						activo: true,
+					},
+				},
+			},
+		});
+
+		const candidatos = await this.prisma.procedimiento.findMany({
+			where: {
+				sucursalId: hijo.sucursalId,
+				activo: true,
+				tipo: 'preventivo',
+				id: {
+					notIn: [id, ...inclusiones.map((i) => i.padreId)],
+				},
+			},
+			select: {
+				id: true,
+				codigo: true,
+				nombre: true,
+				tipo: true,
+				periodicidadTipo: true,
+				periodicidadValor: true,
+			},
+			orderBy: { codigo: 'asc' },
+			take: 200,
+		});
+
+		return {
+			procedimiento: {
+				id: hijo.id,
+				codigo: hijo.codigo,
+				nombre: hijo.nombre,
+				tipo: hijo.tipo,
+				periodicidadTipo: hijo.periodicidadTipo,
+				periodicidadValor: hijo.periodicidadValor,
+			},
+			incluidoEn: inclusiones.map((i) => ({
+				id: i.id,
+				padreId: i.padreId,
+				createdAt: i.createdAt,
+				padre: i.padre,
+			})),
+			candidatos,
+		};
+	}
+
+	async incluirEn(
+		id: string,
+		padreId: string,
+		currentUser: AuthUser,
+	) {
+		if (id === padreId) {
+			throw new BadRequestException(
+				'Un procedimiento no puede incluirse en sí mismo',
+			);
+		}
+
+		const hijo = await this.findOne(id, currentUser);
+		const padre = await this.findOne(padreId, currentUser);
+
+		if (hijo.sucursalId !== padre.sucursalId) {
+			throw new BadRequestException(
+				'Ambos procedimientos deben pertenecer a la misma sucursal',
+			);
+		}
+
+		if (hijo.tipo !== 'preventivo' || padre.tipo !== 'preventivo') {
+			throw new BadRequestException(
+				'Solo procedimientos preventivos periódicos admiten "Incluido en"',
+			);
+		}
+
+		// Evitar ciclos: el padre no puede estar ya incluido (directa o indirectamente) en el hijo
+		const visitados = new Set<string>([id]);
+		const cola = [padreId];
+		while (cola.length > 0) {
+			const actual = cola.pop()!;
+			if (visitados.has(actual)) {
+				throw new BadRequestException(
+					'La inclusión formaría un ciclo entre procedimientos',
+				);
+			}
+			visitados.add(actual);
+			const padresDeActual = await this.prisma.procedimientoInclusion.findMany({
+				where: { hijoId: actual },
+				select: { padreId: true },
+			});
+			for (const p of padresDeActual) cola.push(p.padreId);
+		}
+
+		return this.prisma.procedimientoInclusion.upsert({
+			where: {
+				hijoId_padreId: { hijoId: id, padreId },
+			},
+			update: {},
+			create: { hijoId: id, padreId },
+			include: {
+				padre: {
+					select: {
+						id: true,
+						codigo: true,
+						nombre: true,
+						tipo: true,
+						periodicidadTipo: true,
+						periodicidadValor: true,
+					},
+				},
+			},
+		});
+	}
+
+	async excluirDe(
+		id: string,
+		padreId: string,
+		currentUser: AuthUser,
+	) {
+		await this.findOne(id, currentUser);
+
+		const inclusion = await this.prisma.procedimientoInclusion.findUnique({
+			where: {
+				hijoId_padreId: { hijoId: id, padreId },
+			},
+		});
+
+		if (!inclusion) {
+			throw new NotFoundException('Inclusión no encontrada');
+		}
+
+		await this.prisma.procedimientoInclusion.delete({
+			where: { id: inclusion.id },
+		});
+
+		return { ok: true, hijoId: id, padreId };
+	}
+
 	async asociarAlcance(
 		id: string,
 		dto: AsociarAlcanceDto,

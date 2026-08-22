@@ -13,6 +13,7 @@ import '../../auth/domain/auth_user.dart';
 import 'procedimientos_export.dart';
 import 'procedimientos_list_toolbar.dart';
 import 'procedimiento_versiones_dialog.dart';
+import 'procedimiento_incluido_en_dialog.dart';
 import 'ot_pdf.dart';
 
 class ProcedimientosPage extends ConsumerStatefulWidget {
@@ -391,24 +392,18 @@ class _ProcedimientosPageState extends ConsumerState<ProcedimientosPage> {
 	Future<void> _incluidoEnSeleccionado() async {
 		final proc = _procActivo;
 		if (proc == null || proc['tipo'] != 'preventivo') return;
-		await showDialog<void>(
+		final changed = await showProcedimientoIncluidoEnDialog(
 			context: context,
-			builder: (ctx) => AlertDialog(
-				title: const Text('Incluido en'),
-				content: Text(
-					'El procedimiento #${proc['codigo']} podrá incluirse en otros '
-					'procedimientos de mayor periodicidad (paridad SGMWin).\n\n'
-					'La herencia entre procedimientos se completa en la siguiente fase '
-					'(catálogos / incluir procedimiento).',
-				),
-				actions: [
-					TextButton(
-						onPressed: () => Navigator.pop(ctx),
-						child: const Text('Entendido'),
-					),
-				],
-			),
+			ref: ref,
+			procedimientoId: proc['id'] as String,
+			codigo: '${proc['codigo'] ?? ''}',
+			nombre: proc['nombre'] as String?,
+			canModificar: _canModificar,
 		);
+		if (!changed || !mounted) return;
+		await _bootstrap();
+		if (!mounted) return;
+		await _seleccionar({'id': proc['id']});
 	}
 
 	void _listar() {

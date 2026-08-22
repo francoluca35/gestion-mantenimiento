@@ -17,6 +17,7 @@ import { AsociarEquipoDto } from './dto/asociar-equipo.dto';
 import { CambiarEstadoEquipoDto } from './dto/cambiar-estado-equipo.dto';
 import { DesasociarAlcanceDto } from './dto/desasociar-alcance.dto';
 import { DesasociarEquipoDto } from './dto/desasociar-equipo.dto';
+import { IncluirProcedimientoDto, ExcluirProcedimientoDto } from './dto/incluir-procedimiento.dto';
 import { CreateProcedimientoDto } from './dto/create-procedimiento.dto';
 import { UpdateProcedimientoDto } from './dto/update-procedimiento.dto';
 import { ProcedimientosService } from './procedimientos.service';
@@ -71,6 +72,35 @@ export class ProcedimientosController {
 		@CurrentUser() user: AuthUser,
 	) {
 		return this.procedimientosService.restaurarVersion(id, versionId, user);
+	}
+
+	@Get(':id/inclusiones')
+	@RequiereDerecho('archivos.procedimientos.listar')
+	listarInclusiones(
+		@Param('id', ParseUUIDPipe) id: string,
+		@CurrentUser() user: AuthUser,
+	) {
+		return this.procedimientosService.listarInclusiones(id, user);
+	}
+
+	@Post(':id/incluir')
+	@RequiereDerecho('archivos.procedimientos.modificar')
+	incluirEn(
+		@Param('id', ParseUUIDPipe) id: string,
+		@Body() dto: IncluirProcedimientoDto,
+		@CurrentUser() user: AuthUser,
+	) {
+		return this.procedimientosService.incluirEn(id, dto.padreId, user);
+	}
+
+	@Post(':id/excluir')
+	@RequiereDerecho('archivos.procedimientos.modificar')
+	excluirDe(
+		@Param('id', ParseUUIDPipe) id: string,
+		@Body() dto: ExcluirProcedimientoDto,
+		@CurrentUser() user: AuthUser,
+	) {
+		return this.procedimientosService.excluirDe(id, dto.padreId, user);
 	}
 
 	@Post()

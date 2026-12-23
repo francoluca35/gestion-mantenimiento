@@ -1,7 +1,7 @@
 name: gestion_mantenimiento
 description: GestionMantenimiento — mantenimiento, stock y eficiencia
 publish_to: "none"
-version: 0.2.0+5
+version: 0.2.2+7
 
 environment:
   sdk: ^3.8.0

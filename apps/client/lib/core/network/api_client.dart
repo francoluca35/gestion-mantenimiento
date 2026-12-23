@@ -150,20 +150,54 @@ class ApiClient {
 
 	void _ensureSuccess(http.Response response) {
 		if (response.statusCode < 200 || response.statusCode >= 300) {
-			String message = response.body;
-			try {
-				final decoded = jsonDecode(response.body);
-				if (decoded is Map<String, dynamic>) {
-					final raw = decoded['message'];
-					if (raw is List) {
-						message = raw.join(', ');
-					} else if (raw is String) {
-						message = raw;
-					}
-				}
-			} catch (_) {}
-			throw ApiException(statusCode: response.statusCode, message: message);
+			throw ApiException(
+				statusCode: response.statusCode,
+				message: _humanizeError(response),
+			);
 		}
+	}
+
+	String _humanizeError(http.Response response) {
+		final code = response.statusCode;
+		Map<String, dynamic>? json;
+		try {
+			final decoded = jsonDecode(response.body);
+			if (decoded is Map<String, dynamic>) json = decoded;
+		} catch (_) {}
+
+		final nestMessage = json?['message'];
+		if (nestMessage is List && nestMessage.isNotEmpty) {
+			return nestMessage.join(', ');
+		}
+		if (nestMessage is String && nestMessage.trim().isNotEmpty) {
+			return nestMessage;
+		}
+
+		final cloudflareCode = json?['error_code']?.toString();
+		if (code == 502 ||
+				code == 503 ||
+				code == 504 ||
+				cloudflareCode == 'origin_bad_gateway' ||
+				json?['type']?.toString().contains('cloudflare') == true) {
+			return 'El servidor API no responde (HTTP $code). '
+					'En la PC del demo: Docker + tunnel tienen que estar arriba. '
+					'Probá https://api.sorjuanaliberte.store/v1/health';
+		}
+
+		if (code == 401) return 'Usuario o contraseña incorrectos';
+		if (code == 403) return 'No tenés permiso para esta acción';
+		if (code == 404) return 'No se encontró el recurso';
+
+		final title = json?['title']?.toString();
+		if (title != null && title.isNotEmpty && title.length < 120) {
+			return title;
+		}
+
+		final body = response.body.trim();
+		if (body.isEmpty || body.length > 280 || body.startsWith('<')) {
+			return 'Error del servidor (HTTP $code)';
+		}
+		return body;
 	}
 }
 

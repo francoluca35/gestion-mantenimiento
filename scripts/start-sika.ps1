@@ -206,7 +206,15 @@ Ensure-Cloudflared
 Stop-ProjectDevServer -port 3000
 Stop-ProjectDevServer -port 8080
 
-Ensure-FlutterWeb
+try {
+	Ensure-FlutterWeb
+} catch {
+	if ($Headless) {
+		Write-Warning "Web Flutter no se pudo preparar: $_. La API igual se levanta (el celular no la necesita)."
+	} else {
+		throw
+	}
+}
 
 Write-Step "Levantando base de datos, API, web y backups"
 $composeArgs = @("-f", $ComposeFile, "--env-file", $EnvFile, "up", "-d", "--remove-orphans")
@@ -225,7 +233,11 @@ if (-not (Wait-Url "http://127.0.0.1:8080/health" 60)) {
 	$ErrorActionPreference = "Continue"
 	& docker compose -f $ComposeFile --env-file $EnvFile logs web --tail 60 2>&1 | Out-Host
 	$ErrorActionPreference = $prev
-	throw "La web no quedó lista."
+	if ($Headless) {
+		Write-Warning "La web no quedó lista; la API sí (prioridad móvil)."
+	} else {
+		throw "La web no quedó lista."
+	}
 }
 
 if ($Seed) {

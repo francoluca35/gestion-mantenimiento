@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 
+import '../../../core/config/sucursal_context.dart';
 import '../../../core/network/api_client.dart';
 import '../data/auth_repository.dart';
 import '../domain/auth_user.dart';
@@ -46,7 +47,10 @@ class AuthState {
 class AuthController extends StateNotifier<AuthState> {
 	AuthController(this._prefs)
 			: super(const AuthState()) {
-		_api = ApiClient(getAccessToken: () async => state.session?.accessToken);
+		_api = ApiClient(
+			getAccessToken: () async => state.session?.accessToken,
+			getSucursalId: () async => _prefs.getString(sucursalActivaIdKey),
+		);
 		_repository = AuthRepository(_api);
 		_bootstrap();
 	}
@@ -80,6 +84,7 @@ class AuthController extends StateNotifier<AuthState> {
 					sucursalId: null,
 					sucursalNombre: null,
 					perfilNombre: null,
+					montoMaximoOc: null,
 				),
 			),
 		);
@@ -150,6 +155,8 @@ class AuthController extends StateNotifier<AuthState> {
 	Future<void> _clearTokens() async {
 		await _prefs.remove(_accessTokenKey);
 		await _prefs.remove(_refreshTokenKey);
+		await _prefs.remove(sucursalActivaIdKey);
+		await _prefs.remove(sucursalActivaNombreKey);
 	}
 
 	/// Registra o actualiza el token FCM del dispositivo (Android).

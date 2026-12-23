@@ -127,7 +127,8 @@ powershell -File scripts/install-autostart.ps1
 
 Solo se publica el puerto **3000**. Fotos/firmas van por la API (`STORAGE_PROVIDER=local`), no hace falta MinIO público.
 
-Checklist y detalle: [`faltantes/sprint-5-infra-demo.md`](faltantes/sprint-5-infra-demo.md).
+Checklist y detalle: [`faltantes/sprint-5-infra-demo.md`](faltantes/sprint-5-infra-demo.md).  
+Mudanza a PC dedicada 24/7: [`faltantes/servidor-24-7.md`](faltantes/servidor-24-7.md).
 
 ---
 

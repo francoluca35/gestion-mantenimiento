@@ -157,7 +157,12 @@ export class ComprasService {
 	}
 
 	async cambiarEstado(user: AuthUser, id: string, dto: CambiarEstadoOcDto) {
-		const oc = await this.prisma.ordenCompra.findUnique({ where: { id } });
+		const oc = await this.prisma.ordenCompra.findUnique({
+			where: { id },
+			include: {
+				detalles: true,
+			},
+		});
 		if (!oc) throw new NotFoundException('OC no encontrada');
 		assertSucursalAccess(user, oc.sucursalId);
 
@@ -173,6 +178,22 @@ export class ComprasService {
 			throw new BadRequestException(
 				`No se puede pasar de ${oc.estado} a ${next}`,
 			);
+		}
+
+		if (next === 'autorizada') {
+			if (
+				user.montoMaximoOc != null &&
+				!user.esAdministrador &&
+				Number(oc.montoTotal) > Number(user.montoMaximoOc)
+			) {
+				throw new BadRequestException(
+					`El monto de la OC (${oc.montoTotal}) supera tu tope de autorización (${user.montoMaximoOc})`,
+				);
+			}
+		}
+
+		if (next === 'recibida') {
+			return this.recibirOrdenCompra(user, oc, dto);
 		}
 
 		return this.prisma.ordenCompra.update({
@@ -191,6 +212,98 @@ export class ComprasService {
 				proveedor: true,
 				detalles: { include: { material: true } },
 			},
+		});
+	}
+
+	private async recibirOrdenCompra(
+		user: AuthUser,
+		oc: {
+			id: string;
+			numero: number;
+			sucursalId: string;
+			detalles: { materialId: string; cantidad: Prisma.Decimal }[];
+		},
+		dto: CambiarEstadoOcDto,
+	) {
+		if (!oc.detalles.length) {
+			throw new BadRequestException('La OC no tiene líneas para recepcionar');
+		}
+
+		let panolId = dto.panolId;
+		if (panolId) {
+			const panol = await this.prisma.panol.findFirst({
+				where: { id: panolId, sucursalId: oc.sucursalId, activo: true },
+			});
+			if (!panol) {
+				throw new BadRequestException('Pañol inválido para la sucursal');
+			}
+		} else {
+			const panol = await this.prisma.panol.findFirst({
+				where: { sucursalId: oc.sucursalId, activo: true },
+				orderBy: { createdAt: 'asc' },
+			});
+			if (!panol) {
+				throw new BadRequestException(
+					'No hay pañol activo en la sucursal para ingresar stock',
+				);
+			}
+			panolId = panol.id;
+		}
+
+		return this.prisma.$transaction(async (tx) => {
+			for (const detalle of oc.detalles) {
+				let item = await tx.stockItem.findUnique({
+					where: {
+						panolId_materialId: {
+							panolId: panolId!,
+							materialId: detalle.materialId,
+						},
+					},
+				});
+
+				if (!item) {
+					item = await tx.stockItem.create({
+						data: {
+							panolId: panolId!,
+							materialId: detalle.materialId,
+							cantidadActual: 0,
+							cantidadMinima: 0,
+							cantidadReservada: 0,
+						},
+					});
+				}
+
+				await tx.stockItem.update({
+					where: { id: item.id },
+					data: {
+						cantidadActual: { increment: detalle.cantidad },
+					},
+				});
+
+				await tx.movimientoStock.create({
+					data: {
+						panolId: panolId!,
+						materialId: detalle.materialId,
+						tipo: 'entrada',
+						cantidad: detalle.cantidad,
+						usuarioId: user.id,
+						origen: `OC-${oc.numero}`,
+						notas: dto.notas?.trim() || `Recepción OC #${oc.numero}`,
+					},
+				});
+			}
+
+			return tx.ordenCompra.update({
+				where: { id: oc.id },
+				data: {
+					estado: 'recibida',
+					...(dto.notas != null ? { notas: dto.notas.trim() || null } : {}),
+				},
+				include: {
+					proveedor: true,
+					detalles: { include: { material: true } },
+				},
+			});
 		});
 	}
 }

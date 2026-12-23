@@ -47,6 +47,17 @@ class _IndicadoresPageState extends ConsumerState<IndicadoresPage> {
 
 	int _n(dynamic v) => v is int ? v : int.tryParse('$v') ?? 0;
 
+	num _num(dynamic v) {
+		if (v is num) return v;
+		return num.tryParse('$v') ?? 0;
+	}
+
+	String _fmt(dynamic v) {
+		final n = _num(v);
+		if (n == n.roundToDouble()) return '${n.round()}';
+		return n.toStringAsFixed(1);
+	}
+
 	@override
 	Widget build(BuildContext context) {
 		final scheme = Theme.of(context).colorScheme;
@@ -56,6 +67,10 @@ class _IndicadoresPageState extends ConsumerState<IndicadoresPage> {
 		final bandejas = (_data?['bandejas'] as Map?)?.cast<String, dynamic>();
 		final porTecnico =
 				(_data?['porTecnico'] as List?)?.cast<dynamic>() ?? const [];
+		final pareto =
+				(_data?['paretoEquipos'] as List?)?.cast<dynamic>() ?? const [];
+		final fiabilidad =
+				(_data?['fiabilidad'] as Map?)?.cast<String, dynamic>();
 		final cumplimiento = _n(_data?['cumplimientoMes']);
 
 		return RefreshIndicator(
@@ -143,6 +158,76 @@ class _IndicadoresPageState extends ConsumerState<IndicadoresPage> {
 									),
 								],
 							),
+						),
+						const SizedBox(height: 12),
+						_Panel(
+							title: 'FIABILIDAD (proxies)',
+							child: Wrap(
+								spacing: 16,
+								runSpacing: 10,
+								children: [
+									_MetricLabel(
+										'TMPR',
+										fiabilidad?['tmprHorasMedia'] == null
+												? '—'
+												: '${_fmt(fiabilidad?['tmprHorasMedia'])} h',
+									),
+									_MetricLabel(
+										'TMEF',
+										fiabilidad?['tmefDiasMedia'] == null
+												? '—'
+												: '${_fmt(fiabilidad?['tmefDiasMedia'])} d',
+									),
+									_MetricLabel(
+										'ICO',
+										fiabilidad?['ico'] == null
+												? '—'
+												: '${_fmt(fiabilidad?['ico'])} %',
+									),
+								],
+							),
+						),
+						const SizedBox(height: 12),
+						_Panel(
+							title: 'PARETO CORRECTIVOS (90 d)',
+							child: pareto.isEmpty
+									? Text(
+											'Sin correctivos en el período',
+											style: TextStyle(
+												color: scheme.onSurface.withValues(alpha: 0.5),
+											),
+										)
+									: Column(
+											children: [
+												for (final raw in pareto)
+													Builder(
+														builder: (_) {
+															final row = (raw as Map).cast<String, dynamic>();
+															return Padding(
+																padding: const EdgeInsets.symmetric(vertical: 6),
+																child: Row(
+																	children: [
+																		Expanded(
+																			child: Text(
+																				'${row['codigo'] ?? '—'} · ${row['nombre'] ?? ''}',
+																				style: const TextStyle(fontWeight: FontWeight.w600),
+																				overflow: TextOverflow.ellipsis,
+																			),
+																		),
+																		Text(
+																			'${_n(row['cantidad'])}',
+																			style: const TextStyle(
+																				fontWeight: FontWeight.w800,
+																				color: AppColors.accent,
+																			),
+																		),
+																	],
+																),
+															);
+														},
+													),
+											],
+										),
 						),
 						const SizedBox(height: 12),
 						_Panel(
@@ -263,6 +348,43 @@ class _Period extends StatelessWidget {
 						),
 					),
 				],
+			),
+		);
+	}
+}
+
+class _MetricLabel extends StatelessWidget {
+	const _MetricLabel(this.label, this.value);
+
+	final String label;
+	final String value;
+
+	@override
+	Widget build(BuildContext context) {
+		final scheme = Theme.of(context).colorScheme;
+		return Padding(
+			padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+			child: RichText(
+				text: TextSpan(
+					children: [
+						TextSpan(
+							text: '$label  ',
+							style: TextStyle(
+								fontSize: 12,
+								fontWeight: FontWeight.w600,
+								color: scheme.onSurface.withValues(alpha: 0.5),
+							),
+						),
+						TextSpan(
+							text: value,
+							style: TextStyle(
+								fontSize: 18,
+								fontWeight: FontWeight.w800,
+								color: scheme.onSurface,
+							),
+						),
+					],
+				),
 			),
 		);
 	}

@@ -9,6 +9,7 @@ class AuthUser {
 		required this.sucursalId,
 		required this.sucursalNombre,
 		required this.perfilNombre,
+		this.montoMaximoOc,
 	});
 
 	final String id;
@@ -20,6 +21,7 @@ class AuthUser {
 	final String? sucursalId;
 	final String? sucursalNombre;
 	final String? perfilNombre;
+	final String? montoMaximoOc;
 
 	bool tieneDerecho(String codigo) {
 		if (esAdministrador) return true;
@@ -69,6 +71,7 @@ class AuthUser {
 			sucursalId: (json['sucursalId'] as String?) ?? (sucursal?['id'] as String?),
 			sucursalNombre: sucursal?['nombre'] as String?,
 			perfilNombre: perfil?['nombre'] as String?,
+			montoMaximoOc: json['montoMaximoOc']?.toString(),
 		);
 	}
 }

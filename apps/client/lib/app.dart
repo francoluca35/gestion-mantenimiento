@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/config/app_config.dart';
+import 'core/config/sucursal_context.dart';
 import 'core/layout/app_shell.dart';
 import 'core/notifications/fcm_bootstrap.dart';
 import 'core/notifications/fcm_service.dart';
@@ -68,6 +69,12 @@ class GestionMantenimientoApp extends ConsumerWidget {
 		final router = ref.watch(_routerProvider);
 		final themeMode = ref.watch(themeControllerProvider);
 
+		ref.listen(authControllerProvider, (prev, next) {
+			if (prev?.isAuthenticated == true && !next.isAuthenticated) {
+				ref.read(sucursalActivaProvider.notifier).clear();
+			}
+		});
+
 		if (!auth.bootstrapped) {
 			return MaterialApp(
 				title: AppConfig.appName,
@@ -99,6 +106,9 @@ final _routerProvider = Provider<GoRouter>((ref) {
 	ref.listen(authControllerProvider, (_, __) {
 		refresh.value++;
 	});
+	ref.listen(sucursalActivaProvider, (_, __) {
+		refresh.value++;
+	});
 	ref.onDispose(refresh.dispose);
 
 	return GoRouter(
@@ -115,6 +125,8 @@ final _routerProvider = Provider<GoRouter>((ref) {
 
 			if (!isAuth && !loggingIn) return '/login';
 			if (isAuth && loggingIn) {
+				// Esperar a que LoginPage fije sucursal activa (dialog / auto-set).
+				if (ref.read(sucursalActivaProvider) == null) return null;
 				// Preferencia de aterrizaje por rol; la app completa queda abierta por permisos.
 				if (user?.esTecnico == true) return '/mis-ot';
 				if (user?.esPanolero == true) return '/panol';

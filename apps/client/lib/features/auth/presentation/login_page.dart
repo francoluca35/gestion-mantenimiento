@@ -4,9 +4,11 @@ import 'package:go_router/go_router.dart';
 
 import '../../../components/sika_logo.dart';
 import '../../../components/sika_ui.dart';
+import '../../../core/config/sucursal_context.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../application/auth_controller.dart';
+import '../domain/auth_user.dart';
 
 class LoginPage extends ConsumerStatefulWidget {
 	const LoginPage({super.key});
@@ -19,12 +21,112 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 	final _userController = TextEditingController();
 	final _passwordController = TextEditingController();
 	final _formKey = GlobalKey<FormState>();
+	bool _resolvingSucursal = false;
+
+	@override
+	void initState() {
+		super.initState();
+		WidgetsBinding.instance.addPostFrameCallback((_) {
+			_maybeResolveSucursalPendiente();
+		});
+	}
 
 	@override
 	void dispose() {
 		_userController.dispose();
 		_passwordController.dispose();
 		super.dispose();
+	}
+
+	Future<void> _maybeResolveSucursalPendiente() async {
+		final auth = ref.read(authControllerProvider);
+		final user = auth.session?.usuario;
+		if (!auth.isAuthenticated || user == null) return;
+		if (ref.read(sucursalActivaProvider) != null) return;
+		if (_resolvingSucursal) return;
+		_resolvingSucursal = true;
+		try {
+			await _ensureSucursalActiva(user);
+			if (!mounted) return;
+			context.go(_homeFor(user));
+		} catch (e) {
+			if (!mounted) return;
+			ScaffoldMessenger.of(context).showSnackBar(
+				SnackBar(content: Text(e.toString())),
+			);
+		} finally {
+			_resolvingSucursal = false;
+		}
+	}
+
+	String _homeFor(AuthUser? user) {
+		if (user?.esTecnico == true) return '/mis-ot';
+		if (user?.esPanolero == true) return '/panol';
+		return '/home';
+	}
+
+	Future<void> _ensureSucursalActiva(AuthUser user) async {
+		final needsPick = user.esAdministrador ||
+				user.supervisaSucursales ||
+				user.sucursalId == null;
+
+		if (!needsPick) {
+			await ref.read(sucursalActivaProvider.notifier).set(
+						id: user.sucursalId!,
+						nombre: user.sucursalNombre ?? '',
+					);
+			return;
+		}
+
+		final api = ref.read(apiClientProvider);
+		final lista = (await api.getList('sucursales')).cast<Map<String, dynamic>>();
+		if (!mounted) return;
+
+		if (lista.isEmpty) {
+			throw Exception('No hay plantas disponibles');
+		}
+
+		final picked = await showDialog<Map<String, dynamic>>(
+			context: context,
+			barrierDismissible: false,
+			builder: (dialogContext) {
+				return AlertDialog(
+					title: const Text('Seleccionar planta'),
+					content: SizedBox(
+						width: 360,
+						child: ListView.separated(
+							shrinkWrap: true,
+							itemCount: lista.length,
+							separatorBuilder: (_, __) => const Divider(height: 1),
+							itemBuilder: (context, index) {
+								final s = lista[index];
+								final nombre = s['nombre'] as String? ?? 'Sin nombre';
+								return ListTile(
+									title: Text(nombre),
+									onTap: () => Navigator.of(dialogContext).pop(s),
+								);
+							},
+						),
+					),
+					actions: [
+						TextButton(
+							onPressed: () => Navigator.of(dialogContext).pop(),
+							child: const Text('Cancelar'),
+						),
+					],
+				);
+			},
+		);
+
+		if (picked == null) {
+			await ref.read(authControllerProvider.notifier).logout();
+			throw Exception('Debés seleccionar una planta');
+		}
+
+		await ref.read(sucursalActivaProvider.notifier).set(
+					id: picked['id'] as String,
+					nombre: picked['nombre'] as String? ?? '',
+				);
 	}
 
 	Future<void> _submit() async {
@@ -36,16 +138,23 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 				);
 
 		if (!mounted) return;
-		if (ok) {
-			final user = ref.read(authControllerProvider).session?.usuario;
-			context.go(
-				user?.esTecnico == true
-						? '/mis-ot'
-						: user?.esPanolero == true
-								? '/panol'
-								: '/home',
+		if (!ok) return;
+
+		final user = ref.read(authControllerProvider).session?.usuario;
+		if (user == null) return;
+
+		try {
+			await _ensureSucursalActiva(user);
+		} catch (e) {
+			if (!mounted) return;
+			ScaffoldMessenger.of(context).showSnackBar(
+				SnackBar(content: Text(e.toString())),
 			);
+			return;
 		}
+
+		if (!mounted) return;
+		context.go(_homeFor(user));
 	}
 
 	@override

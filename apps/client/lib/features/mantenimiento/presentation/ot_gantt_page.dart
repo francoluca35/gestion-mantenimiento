@@ -21,6 +21,7 @@ class _OtGanttPageState extends ConsumerState<OtGanttPage> {
 	String? _error;
 	List<String> _dias = [];
 	List<Map<String, dynamic>> _filas = [];
+	List<Map<String, dynamic>> _items = [];
 	Map<String, dynamic> _totales = {};
 	late DateTime _desde;
 	late DateTime _hasta;
@@ -104,6 +105,12 @@ class _OtGanttPageState extends ConsumerState<OtGanttPage> {
 							.map((e) => Map<String, dynamic>.from(e))
 							.toList()
 					: <Map<String, dynamic>>[];
+			_items = (data['items'] is List)
+					? (data['items'] as List)
+							.whereType<Map>()
+							.map((e) => Map<String, dynamic>.from(e))
+							.toList()
+					: <Map<String, dynamic>>[];
 			_totales = data['totalesGenerales'] is Map
 					? Map<String, dynamic>.from(data['totalesGenerales'] as Map)
 					: {};
@@ -131,6 +138,165 @@ class _OtGanttPageState extends ConsumerState<OtGanttPage> {
 		final d = DateTime.tryParse(iso);
 		if (d == null) return false;
 		return d.weekday == DateTime.saturday || d.weekday == DateTime.sunday;
+	}
+
+	String _itemDia(Map<String, dynamic> item) {
+		final raw = item['dia'] ??
+				item['fecha'] ??
+				item['fechaProgramacion'] ??
+				item['fechaEjecucion'];
+		if (raw == null) return '';
+		final s = '$raw';
+		return s.length >= 10 ? s.substring(0, 10) : s;
+	}
+
+	String? _itemRowId(Map<String, dynamic> item) {
+		if (item['rowId'] != null) return '${item['rowId']}';
+		final equipo = item['equipo'];
+		if (_agruparPor == 'sector') {
+			if (item['ubicacionId'] != null) return '${item['ubicacionId']}';
+			if (item['sectorId'] != null) return '${item['sectorId']}';
+			if (equipo is Map) {
+				final ubic = equipo['ubicacion'];
+				if (ubic is Map && ubic['id'] != null) return '${ubic['id']}';
+				if (equipo['ubicacionId'] != null) return '${equipo['ubicacionId']}';
+			}
+			return null;
+		}
+		if (item['equipoId'] != null) return '${item['equipoId']}';
+		if (equipo is Map && equipo['id'] != null) return '${equipo['id']}';
+		return null;
+	}
+
+	List<Map<String, dynamic>> _itemsForCell({
+		required String rowId,
+		required String dia,
+	}) {
+		return _items.where((item) {
+			final itemDia = _itemDia(item);
+			if (itemDia != dia) return false;
+			final itemRow = _itemRowId(item);
+			return itemRow == rowId;
+		}).toList();
+	}
+
+	Future<void> _onCellTap({
+		required Map<String, dynamic> fila,
+		required String dia,
+		required int total,
+	}) async {
+		if (total <= 0) return;
+		final rowId = '${fila['id'] ?? ''}';
+		final ots = _itemsForCell(rowId: rowId, dia: dia);
+		if (ots.isEmpty) {
+			if (!mounted) return;
+			ScaffoldMessenger.of(context).showSnackBar(
+				const SnackBar(
+					content: Text('No hay detalle de OT para esta celda'),
+				),
+			);
+			return;
+		}
+		await showModalBottomSheet<void>(
+			context: context,
+			isScrollControlled: true,
+			showDragHandle: true,
+			builder: (sheetContext) {
+				return SafeArea(
+					child: Padding(
+						padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+						child: Column(
+							mainAxisSize: MainAxisSize.min,
+							crossAxisAlignment: CrossAxisAlignment.stretch,
+							children: [
+								Text(
+									'${fila['label'] ?? ''} · $dia',
+									style: const TextStyle(
+										fontWeight: FontWeight.w800,
+										fontSize: 16,
+									),
+								),
+								const SizedBox(height: 8),
+								ConstrainedBox(
+									constraints: BoxConstraints(
+										maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.5,
+									),
+									child: ListView.separated(
+										shrinkWrap: true,
+										itemCount: ots.length,
+										separatorBuilder: (_, __) => const Divider(height: 1),
+										itemBuilder: (context, index) {
+											final ot = ots[index];
+											final numero = ot['numero']?.toString() ?? '—';
+											final estado = ot['estado']?.toString() ?? '';
+											final titulo = ot['procedimiento'] is Map
+													? (ot['procedimiento'] as Map)['nombre']?.toString()
+													: ot['titulo']?.toString() ??
+															ot['descripcion']?.toString();
+											return ListTile(
+												contentPadding: EdgeInsets.zero,
+												title: Text(
+													'OT $numero',
+													style: const TextStyle(fontWeight: FontWeight.w700),
+												),
+												subtitle: Text(
+													[
+														if (titulo != null && titulo.isNotEmpty) titulo,
+														if (estado.isNotEmpty) estado,
+													].join(' · '),
+												),
+												trailing: TextButton(
+													onPressed: () async {
+														Navigator.of(sheetContext).pop();
+														await _reprogramarOt(ot);
+													},
+													child: const Text('Reprogramar'),
+												),
+											);
+										},
+									),
+								),
+							],
+						),
+					),
+				);
+			},
+		);
+	}
+
+	Future<void> _reprogramarOt(Map<String, dynamic> ot) async {
+		final id = ot['id']?.toString();
+		if (id == null || id.isEmpty) return;
+
+		final initial = DateTime.tryParse(_itemDia(ot)) ?? DateTime.now();
+		final picked = await showDatePicker(
+			context: context,
+			initialDate: initial,
+			firstDate: DateTime(2020),
+			lastDate: DateTime.now().add(const Duration(days: 730)),
+			helpText: 'Nueva fecha de programación',
+			cancelText: 'Cancelar',
+			confirmText: 'Reprogramar',
+		);
+		if (picked == null || !mounted) return;
+
+		final fecha = DateFormat('yyyy-MM-dd').format(picked);
+		try {
+			await ref.read(apiClientProvider).patchJson(
+				'ot/$id/reprogramar',
+				{'fechaProgramacion': fecha},
+			);
+			if (!mounted) return;
+			ScaffoldMessenger.of(context).showSnackBar(
+				SnackBar(content: Text('OT reprogramada al $fecha')),
+			);
+			await _load();
+		} catch (e) {
+			if (!mounted) return;
+			ScaffoldMessenger.of(context).showSnackBar(
+				SnackBar(content: Text(e.toString())),
+			);
+		}
 	}
 
 	@override
@@ -224,6 +390,11 @@ class _OtGanttPageState extends ConsumerState<OtGanttPage> {
 																											: _weekendBand,
 																									celdaFor: (dia) => _celda(fila, dia),
 																									countOf: _n,
+																									onCellActivate: (dia, total) => _onCellTap(
+																										fila: fila,
+																										dia: dia,
+																										total: total,
+																									),
 																								);
 																							},
 																						),
@@ -552,6 +723,7 @@ class _GanttRow extends StatelessWidget {
 		required this.weekendBand,
 		required this.celdaFor,
 		required this.countOf,
+		required this.onCellActivate,
 	});
 
 	final String label;
@@ -564,6 +736,7 @@ class _GanttRow extends StatelessWidget {
 	final Color weekendBand;
 	final Map<String, dynamic> Function(String dia) celdaFor;
 	final int Function(dynamic) countOf;
+	final void Function(String dia, int total) onCellActivate;
 
 	@override
 	Widget build(BuildContext context) {
@@ -603,17 +776,26 @@ class _GanttRow extends StatelessWidget {
 						final p = countOf(c['pendientes']);
 						final e = countOf(c['enEjecucion']);
 						final r = countOf(c['realizadas']);
+						final total = p + e + r;
 						final weekend = isWeekend(dia);
-						return Container(
-							width: dayWidth,
-							height: rowHeight,
-							color: weekend ? weekendBand.withValues(alpha: 0.35) : null,
-							alignment: Alignment.center,
-							child: _DayBars(
-								pendientes: p,
-								enEjecucion: e,
-								realizadas: r,
-								dia: dia,
+						return Material(
+							color: weekend ? weekendBand.withValues(alpha: 0.35) : Colors.transparent,
+							child: InkWell(
+								onTap: total > 0 ? () => onCellActivate(dia, total) : null,
+								onLongPress: total > 0 ? () => onCellActivate(dia, total) : null,
+								child: SizedBox(
+									width: dayWidth,
+									height: rowHeight,
+									child: Align(
+										alignment: Alignment.center,
+										child: _DayBars(
+											pendientes: p,
+											enEjecucion: e,
+											realizadas: r,
+											dia: dia,
+										),
+									),
+								),
 							),
 						);
 					}),

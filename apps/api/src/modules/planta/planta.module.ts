@@ -8,6 +8,8 @@ import { EquiposController } from './equipos/equipos.controller';
 import { EquiposService } from './equipos/equipos.service';
 import { LecturasController } from './lecturas/lecturas.controller';
 import { LecturasService } from './lecturas/lecturas.service';
+import { EquipoRepuestosController } from './repuestos/equipo-repuestos.controller';
+import { EquipoRepuestosService } from './repuestos/equipo-repuestos.service';
 import { TiposEquipoController } from './tipos-equipo/tipos-equipo.controller';
 import { TiposEquipoService } from './tipos-equipo/tipos-equipo.service';
 import { UbicacionesController } from './ubicaciones/ubicaciones.controller';
@@ -22,6 +24,7 @@ import { UbicacionesService } from './ubicaciones/ubicaciones.service';
 		LecturasController,
 		EquipoDocumentosController,
 		ComponentesController,
+		EquipoRepuestosController,
 	],
 	providers: [
 		UbicacionesService,
@@ -30,6 +33,7 @@ import { UbicacionesService } from './ubicaciones/ubicaciones.service';
 		LecturasService,
 		EquipoDocumentosService,
 		ComponentesService,
+		EquipoRepuestosService,
 	],
 	exports: [UbicacionesService, EquiposService, TiposEquipoService],
 })

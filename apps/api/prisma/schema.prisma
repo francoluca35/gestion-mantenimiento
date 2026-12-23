@@ -320,6 +320,7 @@ model Equipo {
 	procedimientosEquipo  ProcedimientoEquipo[]
 	ordenesTrabajo        OrdenTrabajo[]
 	historial             HistorialEquipo[]
+	repuestos             EquipoRepuesto[]
 
 	@@unique([sucursalId, codigo])
 	@@index([ubicacionId])
@@ -339,6 +340,26 @@ model Componente {
 
 	@@index([equipoId])
 	@@map("componentes")
+}
+
+/// Catálogo de repuestos sugeridos por equipo (vinculado a Material de pañol).
+model EquipoRepuesto {
+	id               String   @id @default(uuid()) @db.Uuid
+	equipoId         String   @map("equipo_id") @db.Uuid
+	materialId       String   @map("material_id") @db.Uuid
+	cantidadSugerida Decimal? @map("cantidad_sugerida") @db.Decimal(10, 2)
+	observaciones    String?  @db.Text
+	activo           Boolean  @default(true)
+	createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+	updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+	equipo   Equipo   @relation(fields: [equipoId], references: [id], onDelete: Cascade)
+	material Material @relation(fields: [materialId], references: [id])
+
+	@@unique([equipoId, materialId])
+	@@index([equipoId])
+	@@index([materialId])
+	@@map("equipo_repuestos")
 }
 
 model Lectura {
@@ -633,6 +654,7 @@ model Material {
 	solicitudes SolicitudMaterial[]
 	pedidos     PedidoStock[]
 	ordenesCompraDetalle OrdenCompraDetalle[]
+	equiposRepuesto EquipoRepuesto[]
 
 	@@index([activo, nombre])
 	@@map("materiales")

@@ -17,9 +17,10 @@ if (keystorePropertiesFile.exists()) {
 	keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
-	android {
+android {
 	namespace = "com.gestion.v1"
-	// Google Play: target API 36 (Android 16) obligatorio desde ago 2026.
+	// Play Console: updates requieren target API 36 (Android 16) desde 31 ago 2026.
+	// No usar flutter.targetSdkVersion si el SDK de Flutter todavía defaulta a 35.
 	compileSdk = 36
 	ndkVersion = "27.0.12077973"
 
@@ -34,8 +35,8 @@ if (keystorePropertiesFile.exists()) {
 
 	defaultConfig {
 		applicationId = "com.gestion.v1"
-		// firebase_messaging requiere minSdk >= 23
-		minSdk = 23
+		// Play Integrity / protección automática exige minSdk >= 24.
+		minSdk = 24
 		targetSdk = 36
 		versionCode = flutter.versionCode
 		versionName = flutter.versionName
@@ -53,6 +54,9 @@ if (keystorePropertiesFile.exists()) {
 	buildTypes {
 		release {
 			signingConfig = signingConfigs.getByName("release")
+			ndk {
+				debugSymbolLevel = "SYMBOL_TABLE"
+			}
 		}
 	}
 }
